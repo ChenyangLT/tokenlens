@@ -80,6 +80,9 @@ export function normalizeSettings(input: Partial<Settings> | undefined, base?: S
     statusMonitorEnabled: src.statusMonitorEnabled ?? def.statusMonitorEnabled,
     statusIntervalMinutes: clampNum(src.statusIntervalMinutes ?? def.statusIntervalMinutes, 5, 240, 15),
     statusAlerts: src.statusAlerts ?? def.statusAlerts,
+    statusSourceIds: Array.isArray(src.statusSourceIds)
+      ? src.statusSourceIds.filter((x: unknown): x is string => typeof x === "string")
+      : src.statusSourceIds === undefined ? def.statusSourceIds : undefined,
     updateCheckEnabled: src.updateCheckEnabled ?? def.updateCheckEnabled,
     updateCheckIntervalHours: clampNum(src.updateCheckIntervalHours ?? def.updateCheckIntervalHours, 1, 168, 12),
     mobileWidgetCards: src.mobileWidgetCards ?? def.mobileWidgetCards,

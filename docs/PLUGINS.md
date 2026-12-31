@@ -908,7 +908,7 @@ export function activate(ctx) {
 }
 ~~~
 
-安装后应看到：卡片背景选择器出现「夜空极光」，状态区域出现「GitHub（示例）」。更多完整示例（三个背景的 aurora-sand、两个状态源的 community-status、自定义 Provider 的 custom-provider）见 `examples/plugins/`。
+安装后应看到：卡片背景选择器出现「夜空极光」，状态区域出现「GitHub（示例）」。更多完整示例（11 款皮肤的 aurora-sand、两个状态源的 community-status、自定义 Provider 的 custom-provider）见 `examples/plugins/`。
 
 ---
 

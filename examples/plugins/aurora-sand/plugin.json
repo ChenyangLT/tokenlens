@@ -1,8 +1,8 @@
 {
   "id": "aurora-sand",
-  "name": "极光流沙背景包",
-  "version": "1.0.0",
-  "description": "流沙日落、极光动态渐变与暖米纯色纸感三款卡片背景（声明式 + 运行时混合示例）",
+  "name": "Aurora 皮肤工坊",
+  "version": "2.0.0",
+  "description": "11 款精选卡片皮肤：纸感纯色、柔和渐变、动态流光与流沙颗粒，全部内置无需联网（声明式 + 运行时混合示例）",
   "author": "TokenLens",
   "homepage": "https://github.com/ChenyangLT/tokenlens",
   "main": "main.js",
@@ -12,6 +12,24 @@
       "name": "暖米纸",
       "description": "声明式注册：像米白纸张一样的纯色背景",
       "config": { "kind": "solid", "from": "#F4F1EA", "text": "auto" }
+    },
+    {
+      "id": "plugin:aurora-sand:ink-night",
+      "name": "墨夜哑光",
+      "description": "声明式注册：深墨黑纯色，夜间浮窗很耐看",
+      "config": { "kind": "solid", "from": "#17160F", "text": "light" }
+    },
+    {
+      "id": "plugin:aurora-sand:peach-dawn",
+      "name": "桃色晨光",
+      "description": "声明式注册：杏粉到桃粉的柔和渐变",
+      "config": { "kind": "gradient", "from": "#FFE3C8", "via": "#FFC4A8", "to": "#F9A8B8", "angle": 160, "text": "auto" }
+    },
+    {
+      "id": "plugin:aurora-sand:mist-lake",
+      "name": "湖雾青",
+      "description": "声明式注册：雾青到湖蓝的冷色渐变",
+      "config": { "kind": "gradient", "from": "#DDEFE8", "via": "#BFE0DA", "to": "#A9CFD6", "angle": 145, "text": "auto" }
     }
   ]
 }

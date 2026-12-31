@@ -246,6 +246,24 @@ function normalizePluginManifest(raw: any, fallbackId: string): PluginManifest {
   };
 }
 
+// Electron 自带的 Node 20 不会像 Node 22+ 那样对无类型 .js 做 ESM 语法探测，
+// 缺 package.json 提示时 import() 会按 CJS 解析、export 关键字直接报错。
+// 宿主在加载 .js 入口前自动为插件目录补 {"type":"module"}（已有则不覆盖其他字段）。
+function ensurePluginEsm(dir: string): void {
+  const pkgPath = join(dir, "package.json");
+  try {
+    if (!existsSync(pkgPath)) {
+      writeFileSync(pkgPath, JSON.stringify({ private: true, type: "module" }, null, 2) + "\n", "utf8");
+      return;
+    }
+    const json = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (json && typeof json === "object" && !json.type) {
+      json.type = "module";
+      writeFileSync(pkgPath, JSON.stringify(json, null, 2) + "\n", "utf8");
+    }
+  } catch { /* 写不了就交给 import 报错 */ }
+}
+
 async function loadPlugins(): Promise<LoadedPlugin[]> {
   const root = pluginsDir();
   let entries: string[] = [];
@@ -272,6 +290,7 @@ async function loadPlugins(): Promise<LoadedPlugin[]> {
         error = `入口文件不存在：${mainFile}`;
       } else {
         try {
+          if (/\.js$/i.test(mainFile)) ensurePluginEsm(dir);
           const mtime = statSync(mainPath).mtimeMs;
           const mod = await nativeImport(pathToFileURL(mainPath).href + "?v=" + mtime);
           const activate = typeof mod?.activate === "function" ? mod.activate : typeof mod?.default === "function" ? mod.default : typeof mod?.default?.activate === "function" ? mod.default.activate : null;
@@ -530,12 +549,14 @@ function checkNotifications(view: AppDataView): void {
     }
     // 服务状态异常提醒：只在状态从正常/未知变为降级/故障/维护时提醒一次
     if (view.settings.statusAlerts !== false && view.settings.notifications.systemStatus !== false && view.statuses?.services?.length) {
-      const firstRun = previousStatusLevels.size === 0;
       for (const svc of view.statuses.services) {
         const prev = previousStatusLevels.get(svc.id);
         previousStatusLevels.set(svc.id, svc.level);
-        if (firstRun || !prev || prev === svc.level) continue;
+        if (prev === svc.level) continue;
         if (svc.level === "degraded" || svc.level === "outage" || svc.level === "maintenance") {
+          const key = "status:" + svc.id + ":" + svc.level;
+          if (Date.now() - (notifiedAlerts.get(key) ?? 0) <= alertThrottleMs) continue;
+          notifiedAlerts.set(key, Date.now());
           notify("服务状态提醒", svc.name + " 当前" + statusLevelLabel(svc.level) + (svc.incident ? "：" + svc.incident : svc.description ? "：" + svc.description : ""), () => { if (svc.url) void shell.openExternal(svc.url); });
         }
       }

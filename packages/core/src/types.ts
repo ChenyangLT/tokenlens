@@ -330,6 +330,8 @@ export interface Settings {
   statusMonitorEnabled: boolean;
   statusIntervalMinutes: number;
   statusAlerts: boolean;
+  /** v3: 选择要监测的平台状态源；未设置表示监测全部可用源 */
+  statusSourceIds?: string[];
   /** v3: GitHub 更新检测 */
   updateCheckEnabled: boolean;
   updateCheckIntervalHours: number;

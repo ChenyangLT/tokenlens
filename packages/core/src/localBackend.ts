@@ -266,7 +266,7 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
       return view();
     },
     async refreshStatuses() {
-      const report = await refreshStatusesWithPlugins({ plugins: opts.plugins, fetchImpl, now: now(), enabled: data.settings.statusMonitorEnabled });
+      const report = await refreshStatusesWithPlugins({ plugins: opts.plugins, fetchImpl, now: now(), enabled: data.settings.statusMonitorEnabled, sourceIds: data.settings.statusSourceIds });
       data.statuses = report;
       write();
       emit();

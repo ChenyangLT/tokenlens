@@ -6,28 +6,32 @@ export interface StatusSource {
   providerId?: string;
   url: string;
   pageUrl: string;
-  kind: "statuspage" | "flashduty" | "unknown" | "custom";
+  kind: "statuspage" | "flashduty" | "openrouter" | "aliyun" | "unknown" | "custom";
   description?: string;
 }
 
+/** 可用的公开状态源；国内平台优先展示。不可用（SPA / 无公开接口）的平台不在此列表中。 */
 export const STATUS_SOURCES: StatusSource[] = [
   { id: "deepseek", name: "DeepSeek", providerId: "deepseek", url: "https://status.deepseek.com/api/status-page/6410630422455/summary/active", pageUrl: "https://status.deepseek.com", kind: "flashduty" },
+  { id: "qwen", name: "通义千问（阿里云）", providerId: "qwen", url: "https://status.aliyun.com/api/status/listEventInProgress", pageUrl: "https://status.aliyun.com", kind: "aliyun", description: "来源：阿里云健康看板（进行中的事件）" },
+  { id: "moonshot", name: "Kimi（Moonshot）", providerId: "moonshot", url: "https://status.moonshot.cn/api/v2/status.json", pageUrl: "https://status.moonshot.cn", kind: "statuspage" },
+  { id: "minimax", name: "MiniMax", providerId: "minimax", url: "https://status.minimaxi.com/api/v2/status.json", pageUrl: "https://status.minimaxi.com", kind: "statuspage" },
   { id: "openai", name: "OpenAI / ChatGPT", providerId: "openai-api", url: "https://status.openai.com/api/v2/status.json", pageUrl: "https://status.openai.com", kind: "statuspage" },
   { id: "anthropic", name: "Anthropic / Claude", providerId: "anthropic-api", url: "https://status.anthropic.com/api/v2/status.json", pageUrl: "https://status.anthropic.com", kind: "statuspage" },
   { id: "github", name: "GitHub / Copilot", providerId: "copilot", url: "https://www.githubstatus.com/api/v2/status.json", pageUrl: "https://www.githubstatus.com", kind: "statuspage" },
-  { id: "moonshot", name: "Kimi（Moonshot）", providerId: "moonshot", url: "https://status.moonshot.cn/api/v2/status.json", pageUrl: "https://status.moonshot.cn", kind: "statuspage" },
-  { id: "minimax", name: "MiniMax", providerId: "minimax", url: "https://status.minimaxi.com/api/v2/status.json", pageUrl: "https://status.minimaxi.com", kind: "statuspage" },
+  { id: "openrouter", name: "OpenRouter", providerId: "openrouter", url: "https://status.openrouter.ai/config.json", pageUrl: "https://status.openrouter.ai", kind: "openrouter" },
   { id: "cohere", name: "Cohere", url: "https://status.cohere.com/api/v2/status.json", pageUrl: "https://status.cohere.com", kind: "statuspage" },
-  { id: "qwen", name: "通义千问", providerId: "qwen", url: "https://status.qianwenai.com", pageUrl: "https://status.qianwenai.com", kind: "unknown", description: "暂无公开状态接口" },
-  { id: "zhipu", name: "智谱 GLM", providerId: "zhipu", url: "https://status.bigmodel.cn", pageUrl: "https://status.bigmodel.cn", kind: "unknown", description: "暂无公开状态接口" },
-  { id: "siliconflow", name: "硅基流动", providerId: "siliconflow", url: "https://status.siliconflow.cn", pageUrl: "https://status.siliconflow.cn", kind: "unknown", description: "暂无公开状态接口" },
-  { id: "openrouter", name: "OpenRouter", providerId: "openrouter", url: "https://status.openrouter.ai", pageUrl: "https://status.openrouter.ai", kind: "unknown", description: "暂无公开状态接口" },
 ];
 
+const LEVEL_ORDER: ServiceStatusLevel[] = ["outage", "degraded", "maintenance", "unknown", "operational"];
+
 export function worstStatusLevel(services: ServiceStatus[]): ServiceStatusLevel {
-  const order: ServiceStatusLevel[] = ["outage", "degraded", "maintenance", "unknown", "operational"];
-  for (const level of order) if (services.some((s) => s.level === level)) return level;
+  for (const level of LEVEL_ORDER) if (services.some((s) => s.level === level)) return level;
   return "operational";
+}
+
+export function worseLevel(a: ServiceStatusLevel, b: ServiceStatusLevel): ServiceStatusLevel {
+  return LEVEL_ORDER.indexOf(a) <= LEVEL_ORDER.indexOf(b) ? a : b;
 }
 
 export function statusLevelLabel(level: ServiceStatusLevel): string {
@@ -41,12 +45,17 @@ export function statusLevelLabel(level: ServiceStatusLevel): string {
 }
 
 export function normalizeStatusLevel(raw: unknown): ServiceStatusLevel {
-  const s = String(raw ?? "").toLowerCase();
-  if (["operational", "none", "ok", "up", "normal", "resolved"].includes(s)) return "operational";
-  if (["degraded", "minor", "partial", "performance", "warning"].includes(s)) return "degraded";
-  if (["outage", "major", "critical", "down", "major_outage", "error"].includes(s)) return "outage";
-  if (["maintenance", "under_maintenance", "scheduled"].includes(s)) return "maintenance";
+  const s = String(raw ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s) return "unknown";
+  if (["operational", "none", "ok", "up", "normal", "resolved", "available", "online"].includes(s)) return "operational";
+  if (["degraded", "degraded_performance", "minor", "minor_outage", "partial", "partial_outage", "performance", "warning", "warn", "investigating", "identified", "monitoring"].includes(s)) return "degraded";
+  if (["outage", "major", "major_outage", "full_outage", "critical", "down", "error", "failed", "fail", "unavailable", "offline"].includes(s)) return "outage";
+  if (["maintenance", "under_maintenance", "scheduled", "in_progress", "scheduled_maintenance", "maintenance_in_progress"].includes(s)) return "maintenance";
   return "unknown";
+}
+
+function isBad(level: ServiceStatusLevel): boolean {
+  return level === "degraded" || level === "outage" || level === "maintenance";
 }
 
 function textValue(obj: any, keys: string[]): string {
@@ -57,38 +66,130 @@ function textValue(obj: any, keys: string[]): string {
   return "";
 }
 
+function flattenComponents(list: any, out: any[] = []): any[] {
+  if (!Array.isArray(list)) return out;
+  for (const c of list) {
+    if (!c || typeof c !== "object") continue;
+    if (Array.isArray(c.components)) flattenComponents(c.components, out);
+    if (c.status !== undefined || c.type === "Component") out.push(c);
+  }
+  return out;
+}
+
+function parseStatuspage(source: StatusSource, base: any, json: any, now: Date): ServiceStatus {
+  const indicator = json?.status?.indicator;
+  const level = normalizeStatusLevel(indicator);
+  const rawDesc = textValue(json, ["status.description", "page.name"]);
+  const description = level === "operational" ? (rawDesc || "所有系统运行正常") : (rawDesc || statusLevelLabel(level));
+  return { ...base, level, description, incident: level === "operational" ? undefined : rawDesc || description, updatedAt: textValue(json, ["page.updated_at"]) || now.toISOString() };
+}
+
+function parseFlashduty(source: StatusSource, base: any, json: any, now: Date): ServiceStatus {
+  const data = json?.data ?? json;
+  const page = data?.page ?? data;
+  const changes: any[] = Array.isArray(data?.active_changes)
+    ? data.active_changes
+    : Array.isArray(page?.active_changes)
+      ? page.active_changes
+      : Array.isArray(data?.incidents)
+        ? data.incidents
+        : Array.isArray(page?.incidents)
+          ? page.incidents
+          : [];
+  const components: any[] = Array.isArray(page?.components) ? page.components : [];
+  let level: ServiceStatusLevel = "operational";
+  let title = "";
+  let updatedAt = textValue(page, ["updated_at", "updatedAt"]);
+  for (const c of changes) {
+    const nested = [...(Array.isArray(c?.components) ? c.components : []), ...(Array.isArray(c?.affected_components) ? c.affected_components : [])];
+    let l = normalizeStatusLevel(c?.impact ?? c?.severity ?? c?.level ?? c?.status ?? c?.state);
+    if (l === "operational") {
+      const type = String(c?.change_type ?? c?.type ?? "").toLowerCase();
+      if (type.includes("maintenance")) l = "maintenance";
+    }
+    for (const nc of nested) {
+      const nl = normalizeStatusLevel(nc?.status ?? nc?.state ?? nc?.impact);
+      if (isBad(nl)) l = worseLevel(l, nl);
+    }
+    if (l === "operational") l = "degraded";
+    if (isBad(l)) {
+      level = worseLevel(level, l);
+      if (!title) title = textValue(c, ["title", "name", "summary", "description", "change_name"]) || "有进行中的事件";
+    }
+    if (!updatedAt) updatedAt = textValue(c, ["updated_at", "updatedAt", "started_at", "created_at"]);
+  }
+  for (const c of components) {
+    const cl = normalizeStatusLevel(c?.status ?? c?.state);
+    if (isBad(cl)) {
+      level = worseLevel(level, cl);
+      if (!title) title = textValue(c, ["name", "title"]) || "部分组件异常";
+    }
+  }
+  const description = level === "operational" ? "全部系统运行正常" : (title || statusLevelLabel(level));
+  return { ...base, level, description, incident: level === "operational" ? undefined : title || description, updatedAt: updatedAt || now.toISOString() };
+}
+
+function parseOpenRouter(source: StatusSource, base: any, json: any, now: Date): ServiceStatus {
+  const components = flattenComponents(json?.components);
+  let level: ServiceStatusLevel = "operational";
+  let title = "";
+  let updatedAt = "";
+  const bad = components.filter((c) => isBad(normalizeStatusLevel(c?.status)));
+  for (const c of bad) {
+    level = worseLevel(level, normalizeStatusLevel(c?.status));
+    if (!title) title = textValue(c, ["name"]) || "部分组件异常";
+  }
+  const incidents: any[] = Array.isArray(json?.incidents) ? json.incidents : [];
+  const activeIncidents = incidents.filter((i) => i && i.resolved !== true && String(i.currentStatus ?? i.status ?? "").toLowerCase() !== "resolved" && !i.resolvedDate);
+  for (const inc of activeIncidents) {
+    let l: ServiceStatusLevel = "degraded";
+    const affected = Array.isArray(inc?.componentsAffected) ? inc.componentsAffected : [];
+    for (const c of affected) {
+      const cl = normalizeStatusLevel(c?.status);
+      if (isBad(cl)) l = worseLevel(l, cl);
+    }
+    const timeline = Array.isArray(inc?.timeline) ? inc.timeline : [];
+    const latest = timeline[0];
+    const incTitle = textValue(inc, ["title", "name"]) || textValue(latest, ["description", "title"]) || "有进行中的事件";
+    level = worseLevel(level, l);
+    if (!title) title = incTitle;
+    if (!updatedAt) updatedAt = textValue(inc, ["lastModifiedAt", "createdAt", "publishedDate"]) || textValue(latest, ["createdAt", "startedAt"]);
+  }
+  const maints: any[] = Array.isArray(json?.maintenances) ? json.maintenances : [];
+  for (const m of maints) {
+    const st = String(m?.currentStatus ?? m?.status ?? "").toLowerCase();
+    if (["in_progress", "ongoing", "scheduled", "active"].includes(st) && !m?.resolved) {
+      level = worseLevel(level, "maintenance");
+      if (!title) title = textValue(m, ["title", "name", "inProgressDescription", "scheduledDescription"]) || "计划维护中";
+    }
+  }
+  const description = level === "operational" ? "所有组件运行正常" : title || statusLevelLabel(level);
+  return { ...base, level, description, incident: level === "operational" ? undefined : title || description, updatedAt: updatedAt || now.toISOString() };
+}
+
+function parseAliyun(source: StatusSource, base: any, json: any, now: Date): ServiceStatus {
+  const data = json?.data ?? json;
+  const events: any[] = Array.isArray(data) ? data : Array.isArray(data?.events) ? data.events : Array.isArray(data?.list) ? data.list : [];
+  if (events.length === 0) {
+    return { ...base, level: "operational", description: "阿里云健康看板暂无进行中事件", updatedAt: now.toISOString() };
+  }
+  let level: ServiceStatusLevel = "degraded";
+  let title = "";
+  for (const e of events) {
+    const l = normalizeStatusLevel(e?.level ?? e?.severity ?? e?.eventLevel ?? e?.status ?? e?.impact);
+    if (isBad(l)) level = worseLevel(level, l);
+    if (!title) title = textValue(e, ["title", "eventTitle", "name", "description", "productName"]) || "阿里云进行中事件";
+  }
+  return { ...base, level, description: `阿里云健康看板：${title}`, incident: title, updatedAt: now.toISOString() };
+}
+
 export function parseStatusResponse(source: StatusSource, json: any, now: Date): ServiceStatus {
   const base = { id: source.id, name: source.name, providerId: source.providerId, url: source.pageUrl };
   try {
-    if (source.kind === "statuspage") {
-      const indicator = json?.status?.indicator;
-      const description = textValue(json, ["status.description", "page.name"]) || (indicator === "none" ? "All Systems Operational" : "状态已更新");
-      const level = indicator === "maintenance" ? "maintenance" : normalizeStatusLevel(indicator);
-      const incident = level === "operational" ? undefined : description;
-      return { ...base, level, description, incident, updatedAt: textValue(json, ["page.updated_at"]) || now.toISOString() };
-    }
-    if (source.kind === "flashduty") {
-      const page = json?.data?.page ?? json?.page ?? json?.data ?? json;
-      const changes: any[] = Array.isArray(page?.active_changes) ? page.active_changes : Array.isArray(page?.incidents) ? page.incidents : [];
-      const components: any[] = Array.isArray(page?.components) ? page.components : [];
-      const badComponents = components.filter((c) => {
-        const st = normalizeStatusLevel(c?.status ?? c?.state);
-        return st === "degraded" || st === "outage" || st === "maintenance";
-      });
-      let level: ServiceStatusLevel = "operational";
-      if (changes.length > 0) {
-        level = "degraded";
-        for (const c of changes) {
-          const l = normalizeStatusLevel(c?.impact ?? c?.severity ?? c?.status);
-          if (l === "outage" || l === "maintenance") { level = l; break; }
-        }
-      } else if (badComponents.length > 0) {
-        level = badComponents.some((c) => normalizeStatusLevel(c?.status ?? c?.state) === "outage") ? "outage" : "degraded";
-      }
-      const incident = changes.length > 0 ? textValue(changes[0], ["title", "name", "summary", "description"]) || "有进行中的事件" : badComponents.length > 0 ? textValue(badComponents[0], ["name", "title"]) : undefined;
-      const description = level === "operational" ? "全部系统运行正常" : incident || (level === "outage" ? "服务中断" : level === "maintenance" ? "维护中" : "部分服务降级");
-      return { ...base, level, description, incident, updatedAt: textValue(page, ["updated_at", "updatedAt"]) || now.toISOString() };
-    }
+    if (source.kind === "statuspage") return parseStatuspage(source, base, json, now);
+    if (source.kind === "flashduty") return parseFlashduty(source, base, json, now);
+    if (source.kind === "openrouter") return parseOpenRouter(source, base, json, now);
+    if (source.kind === "aliyun") return parseAliyun(source, base, json, now);
     if (source.kind === "custom") {
       const level = normalizeStatusLevel(json?.level ?? json?.status ?? json?.indicator);
       const description = textValue(json, ["description", "message", "status.description"]) || statusLevelLabel(level);
@@ -107,22 +208,46 @@ export async function refreshServiceStatuses(opts: { fetchImpl?: typeof fetch; n
   const services = await Promise.all(sources.map(async (source): Promise<ServiceStatus> => {
     const base = { id: source.id, name: source.name, providerId: source.providerId, url: source.pageUrl };
     if (source.kind === "unknown") return { ...base, level: "unknown", description: source.description ?? "暂无公开状态接口" };
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 8000);
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetchImpl(source.url, { headers: { Accept: "application/json" }, signal: ctrl.signal });
-        if (!res.ok) return { ...base, level: "unknown", description: `状态接口返回 HTTP ${res.status}` };
-        const text = await res.text();
-        let json: any;
-        try { json = JSON.parse(text); } catch { return { ...base, level: "unknown", description: "状态接口返回非 JSON" }; }
-        return parseStatusResponse(source, json, now);
-      } finally { clearTimeout(timer); }
-    } catch (err) {
-      return { ...base, level: "unknown", description: "暂时无法获取状态", incident: err instanceof Error ? err.message : undefined };
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 10000);
+        try {
+          let res: Response;
+          try {
+            res = await fetchImpl(source.url, { headers: { Accept: "application/json", "Cache-Control": "no-cache" }, signal: ctrl.signal });
+          } catch (directErr) {
+            const proxyBase = localStatusProxyBase();
+            if (!proxyBase) throw directErr;
+            res = await fetchImpl(proxyBase + encodeURIComponent(source.url), { headers: { Accept: "application/json" }, signal: ctrl.signal });
+          }
+          if (!res.ok) return { ...base, level: "unknown", description: `状态接口返回 HTTP ${res.status}` };
+          const text = await res.text();
+          let json: any;
+          try { json = JSON.parse(text); } catch { return { ...base, level: "unknown", description: "状态接口返回非 JSON" }; }
+          return parseStatusResponse(source, json, now);
+        } finally { clearTimeout(timer); }
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 350));
+      }
     }
+    const raw = lastErr instanceof Error ? lastErr.message : String(lastErr ?? "");
+    const incident = /abort|timeout/i.test(raw) ? "请求超时" : /failed to fetch|networkerror|load failed|network request failed/i.test(raw) ? "网络或跨域限制导致请求失败" : raw || undefined;
+    return { ...base, level: "unknown", description: "暂时无法获取状态", incident };
   }));
   return { fetchedAt: now.toISOString(), services };
+}
+
+/** 浏览器预览/开发服务器没有跨域权限时，改走同源的本地状态代理；桌面端与 Android 原生端不会用到。 */
+function localStatusProxyBase(): string | null {
+  const w = globalThis as any;
+  if (w.Capacitor?.isNativePlatform?.()) return null;
+  const loc = w.location;
+  if (!loc || (loc.protocol !== "http:" && loc.protocol !== "https:")) return null;
+  if (loc.hostname !== "localhost" && loc.hostname !== "127.0.0.1" && loc.hostname !== "::1") return null;
+  return "/api/status-proxy?url=";
 }
 
 export function pluginStatusToSources(list: PluginStatusSource[]): StatusSource[] {

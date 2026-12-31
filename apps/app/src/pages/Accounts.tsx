@@ -45,6 +45,8 @@ export default function Accounts() {
   const connections = data?.connections ?? [];
   const settings = data?.settings;
   if (!settings) return null;
+  const bjNow = new Date(now.getTime() + 8 * 3600_000);
+  const dayPct = Math.max(0, Math.min(100, ((bjNow.getUTCHours() * 60 + bjNow.getUTCMinutes()) / 1440) * 100));
 
   const counts = useMemo(() => {
     const base = { all: connections.length, attention: 0, api: 0, quota: 0, sub: 0 };
@@ -233,10 +235,34 @@ export default function Accounts() {
                         {snap.spend?.month !== undefined ? `本月已用 ${formatMoney(snap.spend.month, snap.spend.currency, { hide: settings.hideAmounts })}` : snap.sourceLabel}
                       </span>
                       {peak && (
-                        <span className={`acc-peak-note ${peak.inPeak ? "is-peak" : "is-off"}`}>
-                          <Clock size={12} />
-                          <span>{peak.inPeak ? "高峰时段" : "谷时"}{peak.note ? ` · ${peak.note}` : ""} · 距{peak.nextLabel}还有 {countdown(peak.msToChange)}</span>
-                        </span>
+                        <div className={`acc-peak ${peak.inPeak ? "is-peak" : "is-off"}`}>
+                          <div className="acc-peak-row">
+                            <span className="acc-peak-state"><Clock size={12} /> {peak.inPeak ? "高峰时段" : "谷时"}</span>
+                            <span className="acc-peak-next">距{peak.nextLabel}还有 {countdown(peak.msToChange)}</span>
+                          </div>
+                          <div className="acc-peak-track" role="img" aria-label="今日高峰与谷时时间轴">
+                            {peak.ruleId === "deepseek-offpeak" && (
+                              <>
+                                <span className="apt-peak" style={{ left: "37.5%", width: "12.5%" }} title="高峰 09:00–12:00" />
+                                <span className="apt-peak" style={{ left: "58.333%", width: "16.667%" }} title="高峰 14:00–18:00" />
+                              </>
+                            )}
+                            <span className="apt-now" style={{ left: `${dayPct}%` }} title="当前时间" />
+                          </div>
+                          <div className="acc-peak-axis">
+                            <span style={{ left: "0%" }}>00:00</span>
+                            <span style={{ left: "37.5%" }}>09:00</span>
+                            <span style={{ left: "58.333%" }}>14:00</span>
+                            <span style={{ left: "75%" }}>18:00</span>
+                            <span style={{ left: "100%" }}>24:00</span>
+                          </div>
+                          <div className="acc-peak-legend">
+                            <span><i className="apt-lg apt-lg-peak" />高峰（工作日）</span>
+                            <span><i className="apt-lg apt-lg-off" />谷时 5 折</span>
+                            <em>当前时段 {Math.round(peak.progress * 100)}%</em>
+                          </div>
+                          {peak.note && <p className="acc-peak-note">{peak.note}</p>}
+                        </div>
                       )}
                     </div>
                   ) : quotas.length > 0 ? (

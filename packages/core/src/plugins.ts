@@ -92,11 +92,13 @@ export async function refreshStatusesWithPlugins(opts: {
   fetchImpl?: typeof fetch;
   now?: Date;
   enabled?: boolean;
+  sourceIds?: string[];
 }): Promise<StatusReport> {
   if (opts.enabled === false) {
     return { fetchedAt: (opts.now ?? new Date()).toISOString(), services: [] };
   }
-  const sources = [...STATUS_SOURCES, ...pluginStatusToSources(pluginStatusSources(opts.plugins))];
+  const all = [...STATUS_SOURCES, ...pluginStatusToSources(pluginStatusSources(opts.plugins))];
+  const sources = opts.sourceIds ? all.filter((s) => opts.sourceIds!.includes(s.id)) : all;
   return refreshServiceStatuses({ fetchImpl: opts.fetchImpl, now: opts.now, sources });
 }
 

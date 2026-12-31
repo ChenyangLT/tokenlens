@@ -61,6 +61,7 @@ export default function WidgetView() {
     return rank[a.level] - rank[b.level];
   }), [data]);
   const statusTrouble = statusServices.filter((s) => s.level === "outage" || s.level === "degraded" || s.level === "maintenance");
+  const statusPending = statusServices.filter((s) => s.level === "unknown");
 
   const shownRows = data?.settings.widgetCompact ? rows.slice(0, 6) : rows.slice(0, 5);
 
@@ -197,7 +198,7 @@ export default function WidgetView() {
         {s.widgetShowStatus !== false && statusServices.length > 0 && (
           <button className={`widget-status ${statusTrouble.length ? "has-trouble" : "is-ok"}`} onClick={() => openDashboard("overview")} title="查看全部平台状态">
             <span className="ws-dot" />
-            <span className="ws-label">{statusTrouble.length ? `${statusTrouble.length} 个平台异常` : "平台运行正常"}</span>
+            <span className="ws-label">{statusTrouble.length ? `${statusTrouble.length} 个平台异常` : statusPending.length ? `${statusPending.length} 个平台待确认` : "平台运行正常"}</span>
             {statusTrouble.slice(0, 3).map((sv) => <span key={sv.id} className={`ws-chip lv-${sv.level}`}>{sv.name}</span>)}
             <ChevronRight size={12} />
           </button>

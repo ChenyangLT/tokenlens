@@ -4,7 +4,7 @@
 
 | 目录 | 插件 id | 演示内容 | 安装后能看到什么 |
 | --- | --- | --- | --- |
-| `aurora-sand/` | `aurora-sand` | 声明式 `cardBackgrounds` + 运行时 `ctx.registerCardBackground()`，三种背景 `kind`（`solid` / `sand` / `animated`） | 卡片背景选择器出现「暖米纸」「流沙日落」「极光流」 |
+| `aurora-sand/` | `aurora-sand` | 声明式 `cardBackgrounds`（4 款纯色/渐变）+ 运行时 `ctx.registerCardBackground()`（7 款动态/流沙），覆盖全部背景 `kind` | 卡片背景选择器出现 11 款「Aurora 皮肤工坊」预设 |
 | `community-status/` | `community-status` | 运行时 `ctx.registerStatusSource()`：一个真实 Statuspage 接口（Cerebras）+ 一个真实 FlashDuty 接口（DeepSeek 状态页） | 服务状态区域出现「Cerebras」和「DeepSeek（FlashDuty 示例）」两个状态条目 |
 | `custom-provider/` | `custom-provider` | 运行时 `ctx.registerProvider()`：自定义 Provider `example-echo`，用公开的 GitHub Zen 接口演示 `fetchImpl` 调用、失败处理与合法 `UsageSnapshot` 返回 | 「添加服务商」出现「Echo 演示服务」，添加后显示演示余额/套餐/配额，并可触发模拟失败 |
 
@@ -41,9 +41,9 @@
 ### 1. aurora-sand（卡片背景）
 
 1. 按上面的方法导入 `examples/plugins/aurora-sand`。
-2. 插件列表中应出现「极光流沙背景包」`1.0.0`，无 error。
-3. 在设置页的卡片背景选择区域查看，应有「暖米纸」（纯色）、「流沙日落」（流沙渐变）、「极光流」（动态渐变）三个预设；选中应用后在卡片上观察。
-4. 从终端启动桌面端时，日志中应出现 `[plugin:aurora-sand] 注册运行时背景：流沙日落、极光流`。
+2. 插件列表中应出现「Aurora 皮肤工坊」`2.0.0`，无 error。
+3. 在设置页的卡片背景选择区域查看，预设行应出现 11 个带绿框的插件预设（纯色：暖米纸、墨夜哑光；渐变：桃色晨光、湖雾青；动态：极光流、熔金、霓虹夜行、深海波光；流沙：流沙日落、樱砂、松林晨雾）；点选即全局生效，账户卡片与桌面浮窗同步换肤。
+4. 从终端启动桌面端时，日志中应出现 `[plugin:aurora-sand] 注册运行时皮肤：4 款动态流光 + 3 款流沙`。
 
 更多细节（参数含义、修改方法）见 `examples/plugins/aurora-sand/README.md`。
 

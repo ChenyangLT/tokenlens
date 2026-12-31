@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { PROVIDERS, formatMoney, getProvider, relativeTime, type CardBackgroundConfig, type PluginSummary, type Settings } from "@tokenlens/core";
 import {
-  Activity, ArrowUpCircle, Bell, BellRing, Check, ChevronRight, CircleDollarSign, Cloud, Download, ExternalLink, Eye, EyeOff, FileJson, Flame, FolderOpen, Globe2, HardDriveDownload, Image as ImageIcon, Info, Laptop,
+  ArrowUpCircle, Bell, Check, ChevronRight, CircleDollarSign, Cloud, Download, ExternalLink, Eye, EyeOff, FileJson, Flame, FolderOpen, Globe2, HardDriveDownload, Image as ImageIcon, Info, Laptop,
   LayoutDashboard, Lock, MonitorSmartphone, Moon, PackageOpen, Palette, Pin, Play, Puzzle, Radar, RefreshCw, RotateCcw, Save, ScanSearch, Settings2, ShieldCheck, Smartphone, Sun, Trash2, Upload, Wallet, Wand2,
 } from "lucide-react";
 import { useApp } from "../store";
@@ -29,7 +29,6 @@ export default function SettingsPage() {
   const [importText, setImportText] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [statusBusy, setStatusBusy] = useState(false);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [pluginBusy, setPluginBusy] = useState<string | null>(null);
   const [copy] = useCopy();
@@ -100,18 +99,6 @@ export default function SettingsPage() {
     const cur = s.widgetProviderIds ?? [];
     const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
     patch({ widgetProviderIds: next });
-  };
-
-  const refreshStatusesNow = async () => {
-    if (!backend.refreshStatuses || statusBusy) return;
-    setStatusBusy(true);
-    try {
-      const next = await backend.refreshStatuses();
-      applyData(next);
-      const bad = (next.statuses?.services ?? []).filter((x) => x.level === "outage" || x.level === "degraded" || x.level === "maintenance").length;
-      toast(bad ? `状态已更新，${bad} 个平台有异常` : "状态已更新，全部平台运行正常", bad ? "warning" : "success");
-    } catch (e: any) { toast(e?.message ?? "状态刷新失败", "error"); }
-    finally { setStatusBusy(false); }
   };
 
   const checkUpdateNow = async () => {
@@ -256,36 +243,7 @@ export default function SettingsPage() {
               <div className="sr-label"><div className="sr-icon"><RefreshCw size={18} /></div><div><strong>额度重置提醒</strong><span>套餐额度窗口重置时通知</span></div></div>
               <Toggle checked={s.notifications.reset} onChange={(v) => patch({ notifications: { ...s.notifications, reset: v } })} label="额度重置提醒" />
             </div>
-            <div className="setting-row">
-              <div className="sr-label"><div className="sr-icon"><BellRing size={18} /></div><div><strong>平台状态异常提醒</strong><span>DeepSeek、OpenAI、Claude、GitHub 等平台出现故障或性能下降时通知</span></div></div>
-              <Toggle checked={s.notifications.systemStatus !== false} onChange={(v) => patch({ notifications: { ...s.notifications, systemStatus: v } })} label="平台状态异常提醒" />
-            </div>
-            <div className="setting-row">
-              <div className="sr-label"><div className="sr-icon"><ArrowUpCircle size={18} /></div><div><strong>软件更新提醒</strong><span>GitHub 发布新版本时通知我</span></div></div>
-              <Toggle checked={s.notifications.update !== false} onChange={(v) => patch({ notifications: { ...s.notifications, update: v } })} label="软件更新提醒" />
-            </div>
           </section>
-
-          <section className="card settings-card enter" id="set-status">
-            <SectionHead title="平台状态监控" desc="集中监控 DeepSeek、OpenAI、Anthropic、GitHub 等 AI 服务的运行状态" action={<button className="btn btn-ghost btn-sm" disabled={statusBusy || !backend.refreshStatuses} onClick={() => void refreshStatusesNow()}><RefreshCw size={14} className={statusBusy ? "spin" : ""} /> {statusBusy ? "检测中…" : "立即检测"}</button>} />
-            <div className="setting-row">
-              <div className="sr-label"><div className="sr-icon"><Activity size={18} /></div><div><strong>启用状态监控</strong><span>总览顶部展示各平台实时状态，异常时标红提醒</span></div></div>
-              <Toggle checked={s.statusMonitorEnabled !== false} onChange={(v) => patch({ statusMonitorEnabled: v })} label="启用状态监控" />
-            </div>
-            <div className="setting-row">
-              <div className="sr-label"><div className="sr-icon"><Bell size={18} /></div><div><strong>状态异常时通知</strong><span>有平台进入服务中断、性能下降或维护时弹出系统通知</span></div></div>
-              <Toggle checked={s.statusAlerts !== false} onChange={(v) => patch({ statusAlerts: v })} label="状态异常通知" />
-            </div>
-            <div className="setting-row">
-              <div className="sr-label"><div className="sr-icon"><RefreshCw size={18} /></div><div><strong>状态检查间隔</strong><span>后台自动拉取各平台状态页的频率</span></div></div>
-              <Select value={String(s.statusIntervalMinutes ?? 15)} onChange={(v) => patch({ statusIntervalMinutes: Number(v) })} options={[{ value: "5", label: "每 5 分钟" }, { value: "10", label: "每 10 分钟" }, { value: "15", label: "每 15 分钟" }, { value: "30", label: "每 30 分钟" }, { value: "60", label: "每 1 小时" }, { value: "120", label: "每 2 小时" }]} />
-            </div>
-            <div className="setting-row">
-              <div className="sr-label"><div className="sr-icon"><Globe2 size={18} /></div><div><strong>最近状态数据</strong><span>{data?.statuses?.fetchedAt ? `更新于 ${new Date(data.statuses.fetchedAt).toLocaleString("zh-CN")}` : "尚未获取，点击右上角立即检测"}</span></div></div>
-              <span className={`set-pill ${(data?.statuses?.services ?? []).some((x) => x.level === "outage" || x.level === "degraded" || x.level === "maintenance") ? "warn" : "ok"}`}>{(data?.statuses?.services ?? []).length ? `${(data.statuses?.services ?? []).filter((x) => x.level === "outage" || x.level === "degraded" || x.level === "maintenance").length} 个异常 / ${data.statuses?.services.length} 个平台` : "暂无数据"}</span>
-            </div>
-          </section>
-
           <section className="card settings-card enter" id="set-updates">
             <SectionHead title="软件更新" desc="自动检测 GitHub 上的新版本发布" action={<button className="btn btn-ghost btn-sm" disabled={updateBusy || !backend.checkUpdate} onClick={() => void checkUpdateNow()}><RefreshCw size={14} className={updateBusy ? "spin" : ""} /> {updateBusy ? "检查中…" : "检查更新"}</button>} />
             <div className="setting-row">

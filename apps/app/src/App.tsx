@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  allQuotas, computeOverview, formatMoney, formatNumber, subscriptionList, worstQuota, type ConnectionView,
+  allQuotas, computeOverview, formatMoney, formatNumber, getProvider, subscriptionList, toDisplay, worstQuota, type ConnectionView,
 } from "@tokenlens/core";
 import {
   ArrowUpCircle, ChevronRight, CreditCard, Gauge, LayoutDashboard, LayoutGrid, ListChecks, MonitorOff, Plus, RefreshCw, Settings2, Sparkles, Wallet,
@@ -37,6 +37,14 @@ function Brand({ onClick, compact }: { onClick?: () => void; compact?: boolean }
   );
 }
 
+function fullDateTime(iso?: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export default function App() {
   const {
     data, loading, tab, setTab, refresh, refreshing, refreshingIds, fxRefreshing,
@@ -47,6 +55,14 @@ export default function App() {
   const bridge = window.tokenlensDesktop;
   const [widgetOn, setWidgetOn] = useState<boolean>(() => bridge?.isWidgetVisible?.() ?? data?.settings.widgetEnabled ?? true);
   const appVersion = bridge?.versions?.app ?? "0.3.0";
+  const themeAnim = useRef<{ timers: number[]; overlay: HTMLElement | null; apply: () => void } | null>(null);
+  const pointerRef = useRef({ x: 96, y: 72 });
+
+  useEffect(() => {
+    const onPointer = (e: PointerEvent) => { pointerRef.current = { x: e.clientX, y: e.clientY }; };
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => window.removeEventListener("pointerdown", onPointer, true);
+  }, []);
 
   useEffect(() => {
     if (!bridge) return;
@@ -74,16 +90,62 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const apply = () => {
-      const pref = data?.settings.theme ?? "system";
-      const dark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-      document.documentElement.style.colorScheme = dark ? "dark" : "light";
-    };
-    apply();
+    const root = document.documentElement;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
+    const finish = () => {
+      const cur = themeAnim.current;
+      if (!cur) return;
+      cur.timers.forEach((t) => window.clearTimeout(t));
+      cur.apply();
+      cur.overlay?.remove();
+      themeAnim.current = null;
+    };
+    const apply = (animate: boolean) => {
+      const pref = data?.settings.theme ?? "system";
+      const dark = pref === "dark" || (pref === "system" && mq.matches);
+      const next = dark ? "dark" : "light";
+      const previous = root.dataset.theme;
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!animate || !previous || previous === next || reduce) {
+        finish();
+        root.dataset.theme = next;
+        root.style.colorScheme = next;
+        return;
+      }
+      finish();
+      const applyTheme = () => {
+        root.dataset.theme = next;
+        root.style.colorScheme = next;
+      };
+      const overlay = document.createElement("div");
+      overlay.className = "theme-ripple";
+      overlay.setAttribute("aria-hidden", "true");
+      overlay.style.background = next === "dark" ? "#11100C" : "#F4F1EA";
+      const { x, y } = pointerRef.current;
+      const radius = Math.ceil(Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)));
+      overlay.style.setProperty("--tx", `${x}px`);
+      overlay.style.setProperty("--ty", `${y}px`);
+      overlay.style.setProperty("--tr", `${radius}px`);
+      root.appendChild(overlay);
+      const entry = { timers: [] as number[], overlay, apply: applyTheme };
+      themeAnim.current = entry;
+      requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add("is-open")));
+      entry.timers.push(window.setTimeout(() => {
+        applyTheme();
+        overlay.classList.add("is-leaving");
+      }, 430));
+      entry.timers.push(window.setTimeout(() => {
+        overlay.remove();
+        if (themeAnim.current === entry) themeAnim.current = null;
+      }, 760));
+    };
+    apply(true);
+    const onChange = () => apply(true);
+    mq.addEventListener("change", onChange);
+    return () => {
+      mq.removeEventListener("change", onChange);
+      finish();
+    };
   }, [data?.settings.theme]);
 
   useEffect(() => {
@@ -219,7 +281,7 @@ export default function App() {
         {stats.overview && (
           <div className="side-summary">
             <div className="ss-label"><span className="live-dot" /> {demo ? "演示总余额" : "全部账户余额"}</div>
-            <div className="ss-amount">{formatMoney(stats.overview.totalBalanceCny, data.settings.currency === "CNY" ? "CNY" : "USD", { hide: data.settings.hideAmounts, compact: true })}</div>
+            <div className="ss-amount">{formatMoney(toDisplay(stats.overview.totalBalanceCny, data.settings.currency, data.settings.fxUSDCNY), data.settings.currency, { hide: data.settings.hideAmounts, compact: true })}</div>
             <div className="ss-meta">
               <span>{stats.overview.activeCount} 个账户在线</span>
               <span>健康分 {stats.overview.health.score}</span>
@@ -229,14 +291,28 @@ export default function App() {
               {stats.tokenPlans.length > 0 ? stats.tokenPlans.slice(0, 2).map(({ conn, plan }) => {
                 const pct = plan.remainingPct ?? (plan.usedPct !== undefined ? 100 - plan.usedPct : 0);
                 const tone = pct <= 10 ? "danger" : pct <= 25 ? "orange" : "green";
+                const provider = getProvider(conn.providerId);
+                const planName = `${conn.providerId === "qwen" ? "Qwen" : provider?.name ?? conn.providerId} Token Plan`;
+                const edition = [plan.edition, plan.specName && plan.specName.length <= 12 && plan.specName !== plan.edition ? plan.specName : null].filter(Boolean).join(" · ") || "Token Plan";
                 return (
-                  <button key={conn.id} className="ss-tp-item" onClick={() => openDetail(conn.id)}>
-                    <div className="ss-tp-main">
-                      <div><strong>{plan.edition ?? "个人版"}{plan.specName ? ` · ${plan.specName}` : ""}</strong><small>{conn.label} · 剩余 {plan.remainingDays ?? "—"} 天{plan.autoRenew === undefined ? "" : plan.autoRenew ? " · 自动续费" : " · 手动续费"}</small></div>
-                      <div className="ss-tp-num"><strong>{data.settings.hideAmounts ? "••••" : formatNumber(plan.remainingCredits ?? 0)}</strong><span>{pct.toFixed(1)}%</span></div>
-                    </div>
-                    <Bar pct={Math.max(0, Math.min(100, pct))} tone={tone} height={5} />
-                  </button>
+                  <div key={conn.id} className="ss-tp-item">
+                    <button className="ss-tp-main" onClick={() => openDetail(conn.id)} title="查看 Token Plan 详情">
+                      <div className="ss-tp-top">
+                        <div className="ss-tp-title"><strong>{planName}</strong><small>{edition}</small></div>
+                        <span className={`ss-tp-pct tone-${tone}`}>{pct.toFixed(1)}%</span>
+                      </div>
+                      <Bar pct={Math.max(0, Math.min(100, pct))} tone={tone} height={5} />
+                      <div className="ss-tp-balance">
+                        <strong>{data.settings.hideAmounts ? "••••" : formatNumber(plan.remainingCredits ?? 0)}</strong>
+                        <span>剩余{plan.totalCredits !== undefined ? ` / ${data.settings.hideAmounts ? "••••" : formatNumber(plan.totalCredits)}` : ""}</span>
+                      </div>
+                    </button>
+                    <dl className="ss-tp-meta">
+                      <div><dt>购买时间</dt><dd>{fullDateTime(plan.startAt)}</dd></div>
+                      <div><dt>到期时间</dt><dd>{fullDateTime(plan.endAt)}</dd></div>
+                      <div><dt>剩余天数</dt><dd>{plan.remainingDays !== undefined ? `${plan.remainingDays} 天` : "—"} · {plan.autoRenew === undefined ? "—" : plan.autoRenew ? "自动续费" : "手动续费"}</dd></div>
+                    </dl>
+                  </div>
                 );
               }) : (
                 <button className="ss-tp-empty" onClick={() => openAdd({ providerId: "qwen" })}>连接千问 Token Plan，和余额放在一起看 <ChevronRight size={13} /></button>
@@ -285,7 +361,7 @@ export default function App() {
               <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>查看更新</button>
             </div>
           )}
-          <StatusStrip />
+          {(tab === "overview" || tab === "accounts" || tab === "quotas") && <StatusStrip />}
           {tab === "overview" && <Overview />}
           {tab === "accounts" && <Accounts />}
           {tab === "quotas" && <Quotas />}
