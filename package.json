@@ -8,7 +8,7 @@
     "type": "git",
     "url": "https://github.com/ChenyangLT/tokenlens.git"
   },
-  "homepage": "https://github.com/ChenyangLT/tokenlens#readme",
+  "homepage": "https://chenyanglt.github.io/tokenlens/",
   "packageManager": "pnpm@11.22.0",
   "scripts": {
     "build": "pnpm -r --filter './packages/**' build && pnpm --filter @tokenlens/app build && pnpm --filter @tokenlens/desktop build",

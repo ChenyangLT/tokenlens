@@ -17,6 +17,8 @@
 
 ![icon](apps/app/public/icon-512.png)
 
+官网：<https://chenyanglt.github.io/tokenlens/> · 插件开发文档（网页版）：<https://chenyanglt.github.io/tokenlens/plugins/>
+
 ---
 
 ## 快速开始

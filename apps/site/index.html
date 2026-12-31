@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#F4F1EA" />
+    <meta name="description" content="余量 TokenLens：把各大 AI 公司的 API 余额、Token 套餐与订阅花费装进一块安静好看的小面板。支持 Windows、Android 与 Web。" />
+    <meta property="og:title" content="余量 TokenLens — 所有 AI 余额，一屏看清" />
+    <meta property="og:description" content="一站管理 AI 余额、Token Plan、订阅与平台状态。桌面浮窗、Android 小组件、卡片背景与插件系统。" />
+    <meta property="og:type" content="website" />
+    <title>余量 TokenLens — 所有 AI 余额，一屏看清</title>
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <link rel="apple-touch-icon" href="%BASE_URL%icon-512.png" />
+    <script>
+      try {
+        var t = localStorage.getItem("tokenlens.site.theme");
+        if (t === "dark" || (!t && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
