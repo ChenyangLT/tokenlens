@@ -1,7 +1,7 @@
 {
   "name": "tokenlens",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "余量 TokenLens — 一站管理 AI 余额、Token 套餐与订阅的手机应用和桌面小组件",
   "license": "MIT",
   "repository": {
@@ -18,6 +18,6 @@
     "test": "pnpm --filter @tokenlens/core test",
     "typecheck": "pnpm -r typecheck",
     "desktop:start": "pnpm --filter @tokenlens/desktop start",
-    "desktop:pack": "pnpm --filter @tokenlens/desktop pack"
+    "desktop:pack": "pnpm --filter @tokenlens/desktop run pack"
   }
 }

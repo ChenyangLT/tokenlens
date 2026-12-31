@@ -1,5 +1,6 @@
 import type {
   ConnectionRecord,
+  Currency,
   DeviceFlowPollResult,
   DeviceFlowStart,
   Money,
@@ -102,6 +103,196 @@ async function deepseek(record: ConnectionRecord, ctx: AdapterContext): Promise<
     notes,
   });
 }
+
+async function deepseekCookie(record: ConnectionRecord, ctx: AdapterContext): Promise<UsageSnapshot> {
+  const raw = requireSecret(record);
+  const auth = parseDeepSeekSecret(raw);
+  const now = ctx.now ?? new Date();
+  const tz = -now.getTimezoneOffset();
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const localMidnightMs = new Date(y, m, d).getTime();
+  const startSec = Math.floor((localMidnightMs - 29 * 86400000 - tz * 60000) / 1000);
+  const endSec = Math.floor((localMidnightMs + 86400000 - tz * 60000) / 1000);
+  const headers: Record<string, string> = {
+    Accept: "application/json, text/plain, */*",
+    Authorization: "Bearer " + auth.token,
+    "x-client-platform": "web",
+    "x-client-version": "1.0.0",
+    Referer: "https://platform.deepseek.com/usage",
+  };
+  if (auth.cookie) headers.Cookie = auth.cookie;
+  const call = async (path: string): Promise<any> => {
+    let res = await httpRequest("https://platform.deepseek.com" + path, { headers, timeoutMs: timeout(ctx) }, ctx.fetchImpl);
+    if (res.status === 202) {
+      await new Promise((r) => setTimeout(r, 350));
+      res = await httpRequest("https://platform.deepseek.com" + path, { headers, timeoutMs: timeout(ctx) }, ctx.fetchImpl);
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new ProviderError("auth", "DeepSeek 平台登录状态已失效，请重新登录 platform.deepseek.com。");
+    }
+    if (res.status === 202 || (res.ok && !res.data && res.text && /html/i.test(res.text))) {
+      throw new ProviderError("auth", "DeepSeek 平台触发了访问校验（WAF），请在桌面端重新登录 platform.deepseek.com 同步完整 Cookie。", { status: res.status });
+    }
+    if (!res.ok) throw describeHttpError(res, "DeepSeek 平台");
+    const body = res.data ?? {};
+    return body.biz_data ?? body.data ?? body;
+  };
+  const unwrap = (v: any) => {
+    let cur = v;
+    for (let i = 0; i < 3 && cur && typeof cur === "object" && !Array.isArray(cur) && cur.data && typeof cur.data === "object"; i += 1) cur = cur.data;
+    return cur;
+  };
+  const [summaryRes, amountRes, costRes] = await Promise.allSettled([
+    call("/api/v0/users/get_user_summary"),
+    call("/api/v0/usage/by_api_key/amount?start=" + startSec + "&end=" + endSec + "&tz=" + tz),
+    call("/api/v0/usage/by_api_key/cost?start=" + startSec + "&end=" + endSec + "&tz=" + tz),
+  ]);
+
+  let balance: Money | undefined;
+  let balanceBreakdown: { label: string; amount: number }[] | undefined;
+  let notes: string[] = [];
+  if (summaryRes.status === "fulfilled") {
+    const sum: any = unwrap(summaryRes.value) ?? {};
+    const wallets = [
+      ...(Array.isArray(sum.normal_wallets) ? sum.normal_wallets : []),
+      ...(Array.isArray(sum.bonus_wallets) ? sum.bonus_wallets : []),
+    ];
+    let total = 0;
+    let granted = 0;
+    let topped = 0;
+    let currency: Money["currency"] = "CNY";
+    for (const w of wallets) {
+      if (!w || typeof w !== "object") continue;
+      const cur = String(w.currency ?? w.currency_code ?? "").toUpperCase();
+      if (cur === "USD" || cur === "CNY") currency = cur;
+      const val = num(w.balance ?? w.amount ?? w.total_balance ?? w.total ?? w.remaining) ?? 0;
+      const top = num(w.topped_up_balance ?? w.toppedUpBalance ?? w.cash_balance) ?? 0;
+      const gra = num(w.granted_balance ?? w.grantedBalance ?? w.bonus_balance) ?? 0;
+      total += val;
+      topped += top;
+      granted += gra;
+    }
+    if (wallets.length > 0) {
+      balance = { amount: total, currency };
+      if (granted > 0 || topped > 0) balanceBreakdown = [...(granted > 0 ? [{ label: "赠送余额", amount: granted }] : []), ...(topped > 0 ? [{ label: "充值余额", amount: topped }] : [])];
+    }
+  } else {
+    notes.push("余额读取失败：" + (summaryRes.reason instanceof Error ? summaryRes.reason.message : String(summaryRes.reason)));
+  }
+
+  const dayKey = (unix: number) => new Date((unix + tz * 60) * 1000).toISOString().slice(0, 10);
+  const todayKey = dayKey(Math.floor(now.getTime() / 1000));
+  const monthPrefix = todayKey.slice(0, 7);
+  const dailyAmount = new Map<string, { tokens: number; requests: number }>();
+  if (amountRes.status === "fulfilled") {
+    const arr: any[] = Array.isArray(unwrap(amountRes.value)) ? unwrap(amountRes.value) : Array.isArray(amountRes.value?.series) ? amountRes.value.series : Array.isArray(unwrap(amountRes.value)?.series) ? unwrap(amountRes.value).series : [];
+    for (const item of arr) {
+      const buckets: any[] = Array.isArray(item?.buckets) ? item.buckets : [];
+      for (const b of buckets) {
+        const t = num(b?.time ?? b?.timestamp ?? b?.date);
+        if (t === undefined) continue;
+        const key = dayKey(t);
+        const usage = b?.usage && typeof b.usage === "object" ? b.usage : {};
+        let tokens = 0;
+        let requests = 0;
+        for (const [k, v] of Object.entries(usage)) {
+          const n = num(v) ?? 0;
+          if (k.toUpperCase() === "REQUEST" || k.toUpperCase() === "REQUESTS") requests += n;
+          else tokens += n;
+        }
+        const prev = dailyAmount.get(key) ?? { tokens: 0, requests: 0 };
+        prev.tokens += tokens;
+        prev.requests += requests;
+        dailyAmount.set(key, prev);
+      }
+    }
+  } else {
+    notes.push("用量读取失败：" + (amountRes.reason instanceof Error ? amountRes.reason.message : String(amountRes.reason)));
+  }
+
+  const costByDay = new Map<string, number>();
+  let costCurrency: Money["currency"] = "CNY";
+  if (costRes.status === "fulfilled") {
+    const rawCost: any = unwrap(costRes.value);
+    const variants: any[] = Array.isArray(rawCost) ? rawCost : [rawCost ?? {}];
+    let chosen: any = variants.find((v) => String(v?.currency ?? "").toUpperCase() === "CNY") ?? variants.find((v) => String(v?.currency ?? "").toUpperCase() === "USD") ?? variants[0] ?? {};
+    if (String(chosen?.currency ?? "").toUpperCase() === "USD") costCurrency = "USD";
+    const series: any[] = Array.isArray(chosen?.series) ? chosen.series : [];
+    for (const item of series) {
+      const buckets: any[] = Array.isArray(item?.buckets) ? item.buckets : [];
+      for (const b of buckets) {
+        const t = num(b?.time ?? b?.timestamp ?? b?.date);
+        if (t === undefined) continue;
+        const key = dayKey(t);
+        const val = num(b?.cost ?? b?.amount ?? b?.value) ?? 0;
+        costByDay.set(key, (costByDay.get(key) ?? 0) + val);
+      }
+    }
+  } else {
+    notes.push("花费读取失败：" + (costRes.reason instanceof Error ? costRes.reason.message : String(costRes.reason)));
+  }
+
+  if (summaryRes.status === "rejected" && amountRes.status === "rejected" && costRes.status === "rejected") {
+    const first = summaryRes.reason;
+    if (first instanceof ProviderError) throw first;
+    throw new ProviderError("auth", "DeepSeek 平台登录状态已失效，请重新登录 platform.deepseek.com 后重试。");
+  }
+
+  const dailyUsage: { date: string; cost?: number; currency?: Currency; tokens?: number; requests?: number }[] = [];
+  const allDays = new Set<string>([...costByDay.keys(), ...dailyAmount.keys()]);
+  for (const date of Array.from(allDays).sort()) {
+    const amt = dailyAmount.get(date);
+    const cost = costByDay.get(date);
+    dailyUsage.push({ date, cost: cost !== undefined ? Number(cost.toFixed(6)) : undefined, currency: cost !== undefined ? costCurrency : undefined, tokens: amt?.tokens, requests: amt?.requests });
+  }
+  let todayCost = 0;
+  let monthCost = 0;
+  let todayTokens = 0;
+  let monthTokens = 0;
+  for (const [date, cost] of costByDay) {
+    if (date === todayKey) todayCost += cost;
+    if (date.startsWith(monthPrefix)) monthCost += cost;
+  }
+  for (const [date, amt] of dailyAmount) {
+    if (date === todayKey) todayTokens += amt.tokens;
+    if (date.startsWith(monthPrefix)) monthTokens += amt.tokens;
+  }
+  const hasCost = costByDay.size > 0;
+  return baseSnapshot(ctx, "DeepSeek 平台官网用量", {
+    balance,
+    balanceBreakdown,
+    spend: hasCost ? { today: Number(todayCost.toFixed(6)), month: Number(monthCost.toFixed(6)), currency: costCurrency, label: "DeepSeek 平台消费金额" } : undefined,
+    tokens: dailyAmount.size > 0 ? { today: todayTokens, month: monthTokens } : undefined,
+    plan: { name: "API 按量付费", source: "api" },
+    dailyUsage: dailyUsage.length ? dailyUsage : undefined,
+    notes: ["消费节奏与每日用量来自 platform.deepseek.com 官网接口。", ...notes],
+  });
+}
+
+function parseDeepSeekSecret(rawInput: string): { token: string; cookie: string } {
+  const raw = rawInput.trim();
+  if (!raw) throw new ProviderError("config", "DeepSeek 登录凭证为空。");
+  if (!raw.includes("=") && !raw.includes(";")) return { token: raw, cookie: "" };
+  const parts = raw.replace(/^cookie\s*:\s*/i, "").split(";").map((p) => p.trim()).filter(Boolean);
+  let token = "";
+  const cookieParts: string[] = [];
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx);
+    let value = part.slice(idx + 1);
+    if (name === "ds_user_token" || name === "userToken" || name === "access_token") {
+      let v = value;
+      try { v = decodeURIComponent(v); } catch { /* keep */ }
+      if (v.startsWith("{")) { try { const j = JSON.parse(v); if (j && typeof j.value === "string") v = j.value; } catch { /* keep */ } }
+      if (v && !token) token = v;
+    }
+    if (name !== "ds_user_token") cookieParts.push(part);
+  }
+  if (!token) throw new ProviderError("config", "DeepSeek Cookie 中缺少 userToken，请在桌面端重新登录 platform.deepseek.com 自动获取。", { hint: "手动填写时请从平台 localStorage 复制 userToken 并写成 ds_user_token=... 追加到 Cookie。" });
+  return { token, cookie: cookieParts.join("; ") };
+}
+
 
 async function moonshot(record: ConnectionRecord, ctx: AdapterContext): Promise<UsageSnapshot> {
   const key = requireSecret(record);
@@ -2051,7 +2242,7 @@ async function commandCode(record: ConnectionRecord, ctx: AdapterContext): Promi
 export async function refreshConnection(record: ConnectionRecord, ctx: AdapterContext = {}): Promise<UsageSnapshot> {
   if (record.authMode === "manual") return manualSnapshot(record, ctx);
   switch (record.providerId) {
-    case "deepseek": return deepseek(record, ctx);
+    case "deepseek": return record.authMode === "cookie" ? deepseekCookie(record, ctx) : deepseek(record, ctx);
     case "moonshot": return moonshot(record, ctx);
     case "kimi-code": return kimiCode(record, ctx);
     case "siliconflow": return siliconflow(record, ctx);

@@ -1,11 +1,32 @@
 import React, { useMemo, useState } from "react";
-import { allQuotas, effectiveAlerts, effectiveSnapshot, formatDate, formatMoney, getProvider, isManualProvider, peakStatusFor, relativeTime, resolvePlan, toCny, worstQuota, type ConnectionView } from "@tokenlens/core";
+import { allQuotas, effectiveAlerts, effectiveSnapshot, formatDate, formatMoney, formatNumber, getProvider, isManualProvider, peakStatusFor, relativeTime, resolvePlan, toCny, worstQuota, type ConnectionView } from "@tokenlens/core";
 import {
   AlertCircle, BellOff, ChevronRight, CirclePause, CirclePlay, Clock, Edit3, Eye, EyeOff, Flame, MoreHorizontal, Plus, RefreshCw, Search, Sparkles, Trash2, Wallet, Zap, X,
 } from "lucide-react";
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { ActionMenu, BalanceText, Bar, Dot, EmptyState, PageHead, ProviderMark, QuotaMini, Segmented, Spinner, Tag, useNow } from "../components/ui";
+import { CardSurface, resolveCardBackground } from "../components/CardBackground";
+
+function countdown(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "即将切换";
+  const totalMin = Math.ceil(ms / 60000);
+  const d = Math.floor(totalMin / 1440);
+  const h = Math.floor((totalMin % 1440) / 60);
+  const m = totalMin % 60;
+  if (d > 0) return `${d} 天 ${h} 小时`;
+  if (h > 0) return `${h} 小时 ${m} 分`;
+  return `${m} 分钟`;
+}
+
+function tpStatusLabel(status?: string): string {
+  const s = (status ?? "").toLowerCase();
+  if (!s) return "—";
+  if (s.includes("active") || s.includes("normal") || s.includes("running") || s.includes("有效")) return "生效中";
+  if (s.includes("expir") || s.includes("end") || s.includes("过期")) return "已到期";
+  if (s.includes("freeze") || s.includes("suspend") || s.includes("暂停")) return "已暂停";
+  return status!;
+}
 
 type Filter = "all" | "attention" | "api" | "quota" | "sub";
 
@@ -124,7 +145,7 @@ export default function Accounts() {
       ) : filtered.length === 0 ? (
         <div className="card enter"><EmptyState icon={<Search size={26} />} title="没有匹配的账户" body="换个关键词，或者切换上面的筛选条件。" /></div>
       ) : (
-        <div className="account-grid">
+        <div className={`account-grid ${settings.mobileWidgetCards ? "mobile-widget-cards" : ""}`}>
           {filtered.map((c, idx) => {
             const p = getProvider(c.providerId);
             const snap = effectiveSnapshot(c);
@@ -137,14 +158,16 @@ export default function Accounts() {
             const low = snap?.balance && effA.lowBalanceCny !== null ? toCny(snap.balance, settings.fxUSDCNY) < effA.lowBalanceCny : false;
             const peak = settings.showPeak ? peakStatusFor(c.providerId, now.getTime(), c.meta?.region) : null;
             const busy = refreshingIds.has(c.id);
+            const tp = snap?.tokenPlan;
+            const tpPct = tp?.remainingPct ?? (tp?.usedPct !== undefined ? 100 - tp.usedPct : undefined);
             return (
-              <article key={c.id} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
+              <CardSurface key={c.id} as="article" config={resolveCardBackground(settings, c.providerId)} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""} ${tp ? "has-tokenplan" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
                 <div className="acc-head">
                   <ProviderMark providerId={c.providerId} size={44} rounded={14} muted={!c.enabled} />
                   <div className="acc-title">
                     <div className="acc-name-row">
                       <strong>{c.label}</strong>
-                      {type === "quota" && <Tag tone="ink">套餐</Tag>}
+                      {(type === "quota" || tp) && <Tag tone="ink">{tp ? "Token Plan" : "套餐"}</Tag>}
                       {type === "sub" && <Tag tone="blue">订阅</Tag>}
                       {peak && <Tag tone={peak.inPeak ? "orange" : "green"}>{peak.inPeak ? <><Flame size={11} /> 高峰</> : "谷时"}</Tag>}
                       {effA.muted && <Tag tone="neutral"><BellOff size={11} /> 已静音</Tag>}
@@ -169,13 +192,52 @@ export default function Accounts() {
                 </div>
 
                 <button className="acc-main" onClick={() => openDetail(c.id)}>
-                  {snap?.balance ? (
+                  {tp ? (
+                    <div className="acc-tp">
+                      <div className="acc-tp-top">
+                        <div>
+                          <span className="acc-caption">{tp.edition ?? "个人版"}{tp.specName ? ` · ${tp.specName}` : ""} · 剩余额度</span>
+                          <strong className={tpPct !== undefined && tpPct <= 10 ? "text-danger" : tpPct !== undefined && tpPct <= 25 ? "text-orange" : ""}>
+                            {settings.hideAmounts ? "••••" : formatNumber(tp.remainingCredits ?? 0)}
+                            <small> / {settings.hideAmounts ? "••••" : formatNumber(tp.totalCredits ?? 0)}</small>
+                          </strong>
+                        </div>
+                        <div className="acc-tp-pct">
+                          <strong>{tpPct !== undefined ? `${tpPct.toFixed(1)}%` : "—"}</strong>
+                          <small>剩余{tp.usedPct !== undefined ? ` · 已用 ${tp.usedPct.toFixed(1)}%` : ""}</small>
+                        </div>
+                      </div>
+                      <Bar pct={Math.max(0, Math.min(100, tpPct ?? 0))} tone={tpPct !== undefined && tpPct <= 10 ? "danger" : tpPct !== undefined && tpPct <= 25 ? "orange" : "green"} height={7} />
+                      <div className="acc-tp-grid">
+                        <span><em>状态</em><b>{tpStatusLabel(tp.status)}</b></span>
+                        <span><em>剩余天数</em><b>{tp.remainingDays !== undefined ? `${tp.remainingDays} 天` : "—"}</b></span>
+                        <span><em>重置时间</em><b>{formatDate(tp.resetAt ?? tp.endAt ?? "", true) || "—"}</b></span>
+                        <span><em>自动续费</em><b>{tp.autoRenew === undefined ? "—" : tp.autoRenew ? "是" : "否"}</b></span>
+                        <span><em>开始时间</em><b>{formatDate(tp.startAt ?? "", true) || "—"}</b></span>
+                        <span><em>到期时间</em><b>{formatDate(tp.endAt ?? "", true) || "—"}</b></span>
+                        {tp.quotaConfig && (
+                          <span className="acc-tp-wide"><em>额度配置</em><b>
+                            {tp.quotaConfig.fiveHour !== undefined ? `5 小时 ${formatNumber(tp.quotaConfig.fiveHour)}` : ""}
+                            {tp.quotaConfig.monthly !== undefined ? ` · 月度 ${formatNumber(tp.quotaConfig.monthly)}` : ""}
+                            {tp.quotaConfig.addonExtraBundle ? ` · 加油包 ${formatNumber(tp.quotaConfig.addonExtraBundle)}` : ""}
+                          </b></span>
+                        )}
+                        <span className="acc-tp-wide"><em>实例 / 区域</em><b>{tp.instanceCode ?? "—"}{tp.region ? ` · ${tp.region}` : ""}</b></span>
+                      </div>
+                    </div>
+                  ) : snap?.balance ? (
                     <div className="acc-balance">
                       <span className="acc-caption">账户余额{low ? " · 偏低" : ""}</span>
                       <strong className={low ? "text-orange" : ""}><BalanceText snapshot={snap} /></strong>
                       <span className="acc-sub">
                         {snap.spend?.month !== undefined ? `本月已用 ${formatMoney(snap.spend.month, snap.spend.currency, { hide: settings.hideAmounts })}` : snap.sourceLabel}
                       </span>
+                      {peak && (
+                        <span className={`acc-peak-note ${peak.inPeak ? "is-peak" : "is-off"}`}>
+                          <Clock size={12} />
+                          <span>{peak.inPeak ? "高峰时段" : "谷时"}{peak.note ? ` · ${peak.note}` : ""} · 距{peak.nextLabel}还有 {countdown(peak.msToChange)}</span>
+                        </span>
+                      )}
                     </div>
                   ) : quotas.length > 0 ? (
                     <div className="acc-quota-hero">
@@ -221,7 +283,7 @@ export default function Accounts() {
                     <button className="btn btn-ghost btn-sm" onClick={() => openDetail(c.id)}>详情 <ChevronRight size={14} /></button>
                   </div>
                 </div>
-              </article>
+              </CardSurface>
             );
           })}
         </div>

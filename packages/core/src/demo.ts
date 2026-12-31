@@ -18,12 +18,45 @@ export function buildDemoData(now: Date = new Date(), base: Partial<Settings> = 
   const settings: Settings = { ...defaultSettings(), ...base, onboarded: true };
   settings.monthlyBudget = base.monthlyBudget && base.monthlyBudget > 0 ? base.monthlyBudget : 800;
   settings.lowBalanceCny = base.lowBalanceCny && base.lowBalanceCny > 0 ? base.lowBalanceCny : 50;
+  const dsDaily = Array.from({ length: 30 }, (_, idx) => {
+    const i = 29 - idx;
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    return { date: dayKey(d), cost: Number((0.4 + rand() * 3.6).toFixed(2)), currency: "CNY" as const, tokens: Math.round(120000 + rand() * 1800000), requests: Math.round(8 + rand() * 60) };
+  });
+  const qwenDaily = Array.from({ length: 7 }, (_, idx) => {
+    const i = 6 - idx;
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    return { date: dayKey(d), total: Math.round(180000 + rand() * 900000), input: Math.round(120000 + rand() * 500000), output: Math.round(30000 + rand() * 220000) };
+  });
+  const currentMonthCost = dsDaily.filter((p) => p.date.slice(0, 7) === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`).reduce((a, b) => a + b.cost, 0);
+  const todayCost = dsDaily.find((p) => p.date === dayKey(now))?.cost ?? 0;
+  const todayTokens = dsDaily.find((p) => p.date === dayKey(now))?.tokens ?? 0;
   const connections: ConnectionRecord[] = [
     {
       id: "demo_deepseek", providerId: "deepseek", authMode: "apikey", label: "DeepSeek 主力", secret: "sk-demo-deepseek-000000", enabled: true, addedAt: iso(daysAgo(42)), lastSyncAt: at, meta: {},
       snapshot: {
-        fetchedAt: at, status: "ok", balance: { amount: 86.42, currency: "CNY" }, balanceBreakdown: [{ label: "赠送余额", amount: 12.5 }, { label: "充值余额", amount: 73.92 }],
-        plan: { name: "API 按量付费", source: "api" }, sourceLabel: "DeepSeek 官方余额接口", confidence: "live", notes: [],
+        fetchedAt: at, status: "ok", balance: { amount: 24.93, currency: "CNY" }, balanceBreakdown: [{ label: "赠送余额", amount: 4.5 }, { label: "充值余额", amount: 20.43 }],
+        plan: { name: "API 按量付费", source: "api" },
+        spend: { today: Number(todayCost.toFixed(2)), month: Number(currentMonthCost.toFixed(2)), currency: "CNY", label: "DeepSeek 平台消费金额" },
+        tokens: { today: todayTokens, month: dsDaily.reduce((a, b) => a + (b.tokens ?? 0), 0) },
+        dailyUsage: dsDaily,
+        sourceLabel: "DeepSeek 平台官网用量", confidence: "live", notes: ["消费节奏与每日用量来自 platform.deepseek.com 官网接口。"],
+      } satisfies UsageSnapshot,
+    },
+    {
+      id: "demo_qwen", providerId: "qwen", authMode: "cookie", label: "通义千问 Qwen", secret: "demo-cookie", enabled: true, addedAt: iso(daysAgo(34)), lastSyncAt: at, meta: {},
+      snapshot: {
+        fetchedAt: at, status: "ok", plan: { name: "千问 Token Plan Lite", source: "api" },
+        quotas: [{ id: "monthly", label: "月度额度", windowLabel: "计费周期", kind: "credits", category: "monthly", usedPct: 5.54, used: 1108.53, limit: 20000, resetAt: new Date(now.getFullYear(), now.getMonth() + 1, 0, 0, 0).toISOString(), note: "剩余 18,891.47 Credits" }],
+        tokenPlan: {
+          region: "cn-beijing", edition: "个人版 · Lite 套餐", instanceCode: "sfm_tokenplansolo_public_cn-demo01", status: "生效中", specCode: "lite", specName: "千问 Token Plan Lite",
+          startAt: new Date(now.getTime() - 3 * 86400000).toISOString(), endAt: new Date(now.getFullYear(), now.getMonth() + 1, 0, 0, 0).toISOString(), remainingDays: 28, autoRenew: false,
+          updatedAt: at, remainingCredits: 18891.47, usedCredits: 1108.53, totalCredits: 20000, remainingPct: 94.5, usedPct: 5.54,
+          resetAt: new Date(now.getFullYear(), now.getMonth() + 1, 0, 0, 0).toISOString(), usageUnit: "Credits",
+          quotaConfig: { specCode: "lite", specName: "个人版 · Lite 套餐", fiveHour: 700, monthly: 20000, addonExtraBundle: 20000, tiers: [] },
+          addons: [], addonTotal: 20000, dailyUsage: qwenDaily, models: [], modelTotal: 0,
+        },
+        sourceLabel: "千问控制台 Token Plan 接口", confidence: "live", notes: [],
       } satisfies UsageSnapshot,
     },
     {
@@ -117,7 +150,7 @@ export function buildDemoData(now: Date = new Date(), base: Partial<Settings> = 
     const orSpend = 0.3 + rand() * 1.1;
     openrouterBal = Math.max(6, openrouterBal - orSpend + (i % 18 === 0 ? 20 : 0));
     // 最后一天与当前快照余额对齐，避免趋势表与总览出现两个不同的「当前余额」
-    const dsNow = i === 0 ? 86.42 : Number(deepseekBal.toFixed(2));
+    const dsNow = i === 0 ? 24.93 : Number(deepseekBal.toFixed(2));
     const orNow = i === 0 ? 23.6 : Number(openrouterBal.toFixed(2));
     history.push({ id: uid("h"), connectionId: "demo_deepseek", providerId: "deepseek", at: iso(d), balance: { amount: dsNow, currency: "CNY" }, todaySpend: { amount: Number(dsSpend.toFixed(2)), currency: "CNY" } });
     history.push({ id: uid("h"), connectionId: "demo_openrouter", providerId: "openrouter", at: iso(d), balance: { amount: orNow, currency: "USD" }, todaySpend: { amount: Number(orSpend.toFixed(2)), currency: "USD" } });

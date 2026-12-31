@@ -4,6 +4,8 @@ import {
   displayAmountCny, formatMoney, formatNumber, formatPct, getProvider, maskedSecret,
   PROVIDERS, relativeTime, subscriptionList, systemAlerts, defaultSettings,
   evaluatePeak, peakStatusFor, PEAK_RULES, refreshConnection,
+  parseStatusResponse, checkForUpdate, compareVersions, createPluginRegistrar, loadedToSummary,
+  refreshStatusesWithPlugins,
 } from "../src/index";
 import type { StorageLike } from "../src/index";
 
@@ -50,14 +52,14 @@ describe("format", () => {
 describe("demo data + analytics", () => {
   it("builds a coherent demo vault", () => {
     const demo = buildDemoData(NOW);
-    expect(demo.connections).toHaveLength(9);
+    expect(demo.connections).toHaveLength(10);
     expect(demo.settings.monthlyBudget).toBe(800);
     expect(demo.settings.lowBalanceCny).toBe(50);
     const overview = computeOverview(demo.connections, demo.settings);
-    expect(overview.activeCount).toBe(9);
-    expect(overview.totalBalanceCny).toBeCloseTo(256.34, 2);
+    expect(overview.activeCount).toBe(10);
+    expect(overview.totalBalanceCny).toBeCloseTo(194.85, 2);
     expect(overview.subscriptionMonthlyCny).toBeCloseTo(387, 1);
-    expect(overview.budgetPct).toBeCloseTo(65, 0);
+    expect(overview.budgetPct).toBeCloseTo(74.1, 0);
   });
 
   it("keeps subscription renewal dates in the future", () => {
@@ -217,7 +219,7 @@ describe("local backend", () => {
     const storage = memoryStorage();
     const backend = createLocalBackend({ storage, now: () => NOW });
     const view = await backend.importDemo();
-    expect(view.connections).toHaveLength(9);
+    expect(view.connections).toHaveLength(10);
     let withSecret = 0;
     for (const c of view.connections) {
       expect((c as unknown as Record<string, unknown>).secret).toBeUndefined();
@@ -264,5 +266,73 @@ describe("local backend", () => {
     const cleared = await backend.clearAll();
     expect(cleared.connections).toHaveLength(0);
     expect(cleared.demo).toBe(false);
+  });
+});
+
+describe("status, updates and plugins", () => {
+  it("parses statuspage and flashduty responses", () => {
+    const sp = parseStatusResponse({ id: "openai", name: "OpenAI", url: "https://status.openai.com", pageUrl: "https://status.openai.com", kind: "statuspage" }, { status: { indicator: "minor", description: "Partial outage" } }, NOW);
+    expect(sp.level).toBe("degraded");
+    expect(sp.incident).toBe("Partial outage");
+    const ok = parseStatusResponse({ id: "github", name: "GitHub", url: "https://www.githubstatus.com", pageUrl: "https://www.githubstatus.com", kind: "statuspage" }, { status: { indicator: "none", description: "All Systems Operational" } }, NOW);
+    expect(ok.level).toBe("operational");
+    expect(ok.incident).toBeUndefined();
+    const fd = parseStatusResponse({ id: "deepseek", name: "DeepSeek", url: "https://status.deepseek.com", pageUrl: "https://status.deepseek.com", kind: "flashduty" }, { data: { page: { active_changes: [{ title: "API 延迟升高", impact: "degraded" }] } } }, NOW);
+    expect(fd.level).toBe("degraded");
+    expect(fd.incident).toBe("API 延迟升高");
+  });
+
+  it("compares versions and checks GitHub releases", async () => {
+    expect(compareVersions("0.3.0", "0.2.1")).toBe(1);
+    expect(compareVersions("v0.3.0", "0.3.0")).toBe(0);
+    const info = await checkForUpdate("0.3.0", {
+      now: NOW,
+      fetchImpl: (async () => new Response(JSON.stringify({ tag_name: "v0.4.0", html_url: "https://github.com/ChenyangLT/tokenlens/releases/tag/v0.4.0", body: "notes", assets: [{ name: "a.exe", browser_download_url: "https://example.com/a.exe", size: 10 }] }), { status: 200 })) as typeof fetch,
+    });
+    expect(info.hasUpdate).toBe(true);
+    expect(info.latestVersion).toBe("0.4.0");
+    expect(info.assets).toHaveLength(1);
+    const same = await checkForUpdate("0.4.0", {
+      now: NOW,
+      fetchImpl: (async () => new Response(JSON.stringify({ tag_name: "v0.4.0" }), { status: 200 })) as typeof fetch,
+    });
+    expect(same.hasUpdate).toBe(false);
+    const err = await checkForUpdate("0.3.0", {
+      now: NOW,
+      fetchImpl: (async () => new Response("", { status: 403 })) as typeof fetch,
+    });
+    expect(err.error).toContain("限流");
+  });
+
+  it("registers plugin backgrounds, status sources and providers with namespacing", async () => {
+    const manifest = { id: "demo", name: "Demo", version: "1.0.0", description: "demo plugin" };
+    const reg = createPluginRegistrar(manifest);
+    reg.context.registerCardBackground({ id: "sunset", name: "日落", config: { kind: "sand", from: "#F4F1EA" } });
+    reg.context.registerStatusSource({ id: "example", name: "Example", url: "https://example.com/status", kind: "custom" });
+    reg.context.registerProvider({ definition: { id: "example-echo", name: "Echo" } as any });
+    expect(reg.cardBackgrounds[0].id).toBe("plugin:demo:sunset");
+    expect(reg.statusSources[0].id).toBe("plugin:demo:example");
+    const loaded = { manifest, source: "folder" as const, enabled: true, cardBackgrounds: reg.cardBackgrounds, statusSources: reg.statusSources, providers: reg.providers };
+    const summary = loadedToSummary(loaded);
+    expect(summary.id).toBe("demo");
+    expect(summary.cardBackgrounds).toHaveLength(1);
+    expect(summary.providers[0].id).toBe("example-echo");
+    let calls = 0;
+    const report = await refreshStatusesWithPlugins({
+      plugins: [loaded],
+      now: NOW,
+      fetchImpl: (async (url: any, init: any) => {
+        calls += 1;
+        if (String(url) === "https://example.com/status") {
+          return new Response(JSON.stringify({ level: "operational", description: "ok" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ status: { indicator: "none", description: "ok" } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(calls).toBeGreaterThanOrEqual(1);
+    const pluginService = report.services.find((s) => s.id === "plugin:demo:example");
+    expect(pluginService?.level).toBe("operational");
+    const disabled = await refreshStatusesWithPlugins({ plugins: [loaded], enabled: false, now: NOW });
+    expect(disabled.services).toHaveLength(0);
   });
 });

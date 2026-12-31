@@ -1,0 +1,17 @@
+{
+  "id": "aurora-sand",
+  "name": "极光流沙背景包",
+  "version": "1.0.0",
+  "description": "流沙日落、极光动态渐变与暖米纯色纸感三款卡片背景（声明式 + 运行时混合示例）",
+  "author": "TokenLens",
+  "homepage": "https://github.com/ChenyangLT/tokenlens",
+  "main": "main.js",
+  "cardBackgrounds": [
+    {
+      "id": "plugin:aurora-sand:paper-warm",
+      "name": "暖米纸",
+      "description": "声明式注册：像米白纸张一样的纯色背景",
+      "config": { "kind": "solid", "from": "#F4F1EA", "text": "auto" }
+    }
+  ]
+}

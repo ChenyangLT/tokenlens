@@ -11,15 +11,19 @@ import type {
   DeviceFlowStart,
   DiscoveredCredential,
   HistoryPoint,
+  LoadedPlugin,
   Settings,
+  UpdateInfo,
 } from "./types";
 import { refreshConnection, startGitHubDeviceFlow, pollGitHubDeviceFlow } from "./providers/adapters";
 import type { CliRunner } from "./providers/adapters";
-import { getProvider } from "./providers/definitions";
+import { getProvider, registerProviderDefinitions } from "./providers/definitions";
 import { defaultSettings, normalizeSettings } from "./defaults";
 import { buildDemoData } from "./demo";
 import { maskedSecret, uid } from "./format";
 import { fetchRadar } from "./radar";
+import { checkForUpdate } from "./updates";
+import { findPluginProvider, loadedToSummary, refreshStatusesWithPlugins } from "./plugins";
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -34,6 +38,10 @@ export interface LocalBackendOptions {
   key?: string;
   /** Optional local CLI runner (desktop host); lets qwen / bl CLI adapters work. */
   execCli?: CliRunner;
+  /** v3: host-loaded plugins (desktop) */
+  plugins?: LoadedPlugin[];
+  /** v3: current app version used for update check */
+  version?: string;
 }
 
 const STORAGE_KEY = "tokenlens.v1";
@@ -56,7 +64,7 @@ function toView(record: ConnectionRecord): ConnectionView {
   return { ...rest, hasSecret: Boolean(secret), secretHint: secret ? maskedSecret(secret) : undefined };
 }
 
-export function makeView(data: AppData, encryption: "os" | "local" | "none" = "local"): AppDataView {
+export function makeView(data: AppData, encryption: "os" | "local" | "none" = "local", plugins?: LoadedPlugin[], update?: UpdateInfo): AppDataView {
   return {
     version: data.version,
     connections: data.connections.map(toView),
@@ -65,6 +73,10 @@ export function makeView(data: AppData, encryption: "os" | "local" | "none" = "l
     demo: data.demo,
     encryption,
     radar: data.radar,
+    statuses: data.statuses,
+    update,
+    plugins: plugins?.map(loadedToSummary),
+    providers: plugins?.filter((p) => p.enabled && !p.error).flatMap((p) => p.providers.map((x) => x.definition)),
   };
 }
 
@@ -99,6 +111,9 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
   const key = opts.key ?? STORAGE_KEY;
   const listeners = new Set<(data: AppDataView) => void>();
   const pendingHosts = new Map<string, string | undefined>();
+  let updateInfo: UpdateInfo | undefined;
+  let lastUpdateCheck = 0;
+  registerProviderDefinitions((opts.plugins ?? []).filter((p) => p.enabled && !p.error).flatMap((p) => p.providers.map((x) => x.definition)));
 
   const read = (): AppData => {
     try {
@@ -130,10 +145,11 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
   const write = () => {
     storage.setItem(key, JSON.stringify(data));
   };
+  const view = () => makeView(data, "local", opts.plugins, updateInfo);
   const emit = () => {
-    const view = makeView(data, "local");
+    const v = view();
     listeners.forEach((cb) => {
-      try { cb(view); } catch { /* ignore listener errors */ }
+      try { cb(v); } catch { /* ignore listener errors */ }
     });
   };
   const commit = () => {
@@ -146,7 +162,10 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
     await Promise.all(targets.map(async (record) => {
       const at = now().toISOString();
       try {
-        const snapshot = await refreshConnection(record, { fetchImpl, now: now(), execCli: opts.execCli });
+        const pluginProvider = findPluginProvider(opts.plugins, record.providerId);
+        const snapshot = pluginProvider?.refresh
+          ? await pluginProvider.refresh({ secret: record.secret, meta: record.meta ?? {}, fetchImpl, now: now(), connection: record })
+          : await refreshConnection(record, { fetchImpl, now: now(), execCli: opts.execCli });
         record.snapshot = snapshot;
         record.lastSyncAt = at;
         delete record.lastError;
@@ -161,7 +180,7 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
     kind: "local",
     async load() {
       data = read();
-      return makeView(data, "local");
+      return view();
     },
     async addConnection(input: ConnectionInput) {
       const provider = getProvider(input.providerId);
@@ -187,7 +206,7 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
       data.demo = false;
       await refreshRecords([record]);
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async updateConnection(id: string, patch: ConnectionPatch) {
       const record = data.connections.find((c) => c.id === id);
@@ -219,47 +238,64 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
         }
       }
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async removeConnection(id: string) {
       data.connections = data.connections.filter((c) => c.id !== id);
       data.history = data.history.filter((h) => h.connectionId !== id);
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async refresh(ids?: string[]) {
       const set = ids ? new Set(ids) : null;
       const targets = data.connections.filter((c) => c.enabled && (!set || set.has(c.id)));
       await refreshRecords(targets);
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async refreshRadar() {
       if (!data.settings.radarEnabled) {
         delete data.radar;
         commit();
-        return makeView(data, "local");
+        return view();
       }
       const radar = await fetchRadar({ fetchImpl, now: now().getTime() });
       data.radar = radar;
       write();
       emit();
-      return makeView(data, "local");
+      return view();
+    },
+    async refreshStatuses() {
+      const report = await refreshStatusesWithPlugins({ plugins: opts.plugins, fetchImpl, now: now(), enabled: data.settings.statusMonitorEnabled });
+      data.statuses = report;
+      write();
+      emit();
+      return view();
+    },
+    async checkUpdate(force?: boolean) {
+      const intervalMs = Math.max(1, data.settings.updateCheckIntervalHours) * 3600 * 1000;
+      if (!force && updateInfo && now().getTime() - lastUpdateCheck < intervalMs) return updateInfo;
+      const info = await checkForUpdate(opts.version ?? "0.3.0", { fetchImpl, now: now() });
+      updateInfo = info;
+      lastUpdateCheck = now().getTime();
+      if (force) write();
+      emit();
+      return info;
     },
     async saveSettings(patch: Partial<Settings>) {
       data.settings = normalizeSettings(patch, data.settings);
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async importDemo() {
       data = buildDemoData(now(), data.settings);
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async clearAll() {
       data = emptyData();
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async exportVault(includeSecrets: boolean) {
       const payload = {
@@ -311,7 +347,7 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
         demo: false,
       };
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async refreshFx() {
       const prev = data.settings.fxUSDCNY;
@@ -337,7 +373,7 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
       }
       data.settings.fxUpdatedAt = now().toISOString();
       commit();
-      return makeView(data, "local");
+      return view();
     },
     async copilotStart(enterpriseHost?: string): Promise<DeviceFlowStart> {
       const start = await startGitHubDeviceFlow(enterpriseHost, fetchImpl);
@@ -352,7 +388,7 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
       return () => listeners.delete(cb);
     },
     info: {
-      version: "0.2.0",
+      version: opts.version ?? "0.3.0",
       platform: typeof navigator !== "undefined" ? navigator.platform : "web",
       encryption: "local",
     },

@@ -7,6 +7,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(WebLoginPlugin.class);
+        registerPlugin(TokenLensWidgetPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

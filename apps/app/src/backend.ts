@@ -38,11 +38,16 @@ function createDesktopBackend(): Backend {
     copilotPoll: (deviceCode: string, interval: number) => call<DeviceFlowPollResult>("copilotPoll", deviceCode, interval),
     refreshFx: () => call("refreshFx"),
     refreshRadar: () => call("refreshRadar"),
+    refreshStatuses: () => call("refreshStatuses"),
+    checkUpdate: (force?: boolean) => call("checkUpdate", force),
     webLogin: (providerId: string, opts?: { connectionId?: string; label?: string }) => call<WebLoginResult>("webLogin", providerId, opts),
     onUpdate: (cb) => bridge.onUpdate(cb),
     windowControls: {
       openDashboard: () => bridge.windowControls.openDashboard(),
       hideWidget: () => bridge.windowControls.hideWidget(),
+      showWidget: () => bridge.windowControls.openWidget(),
+      setWidgetEnabled: (enabled: boolean) => { if (bridge.windowControls.setWidgetEnabled) bridge.windowControls.setWidgetEnabled(enabled); else if (enabled) bridge.windowControls.openWidget(); else bridge.windowControls.hideWidget(); },
+      resetWidgetPosition: () => bridge.windowControls.resetWidgetPosition?.(),
       togglePin: (pinned: boolean) => bridge.windowControls.togglePin(pinned),
       refresh: () => {
         if (bridge.windowControls.refresh) bridge.windowControls.refresh();
@@ -53,7 +58,7 @@ function createDesktopBackend(): Backend {
       minimize: () => bridge.windowControls.minimize(),
     },
     info: {
-      version: bridge.versions?.app ?? "0.2.1",
+      version: bridge.versions?.app ?? "0.3.0",
       platform: bridge.platform,
       encryption: "os",
     },

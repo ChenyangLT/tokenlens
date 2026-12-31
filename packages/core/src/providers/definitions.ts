@@ -10,20 +10,26 @@ export const PROVIDERS: ProviderDefinition[] = [
     id: "deepseek",
     name: "DeepSeek",
     nameEn: "DeepSeek",
-    tagline: "官方 API 余额，一次看清充值与赠金",
+    tagline: "官方 API 余额，登录官网自动抓取消费节奏",
     color: "#4D6BFE",
     bg: "#EEF2FF",
     icon: "deepseek",
     website: "https://platform.deepseek.com",
     consoleUrl: "https://platform.deepseek.com/api_keys",
     docsUrl: "https://api-docs.deepseek.com",
-    methods: ["apikey"],
-    tags: ["国内", "API"],
+    methods: ["apikey", "cookie"],
+    tags: ["国内", "API", "官网用量"],
     supports: ["balance"],
-    secretLabel: "DeepSeek API Key",
-    secretHelp: "在 DeepSeek 开放平台「API Keys」页面创建，通常以 sk- 开头。",
+    secretLabel: "DeepSeek API Key 或平台 Cookie",
+    secretHelp: "API Key 以 sk- 开头；Cookie 需包含平台登录态 userToken（桌面端登录官网会自动获取）。",
     envVars: ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"],
     badge: "官方接口",
+    webLogin: {
+      url: "https://platform.deepseek.com/usage",
+      title: "登录 DeepSeek 开放平台",
+      domains: ["deepseek.com"],
+      note: "登录后会自动读取账号登录 Cookie 与官网用量权限，用于抓取消费节奏和每日用量。",
+    },
   },
   {
     id: "moonshot",
@@ -716,6 +722,19 @@ export const PROVIDER_MAP: Record<string, ProviderDefinition> = Object.fromEntri
 
 export function getProvider(id: string): ProviderDefinition {
   return PROVIDER_MAP[id] ?? PROVIDER_MAP.custom;
+}
+
+/** v3: 注册插件提供的服务商定义 */
+export function registerProviderDefinition(def: ProviderDefinition): void {
+  if (!def || !def.id) return;
+  const normalized: ProviderDefinition = { ...def, priority: def.priority ?? 45, popular: def.popular ?? false, region: def.region ?? "both" };
+  PROVIDER_MAP[def.id] = normalized;
+  const idx = PROVIDERS.findIndex((p) => p.id === def.id);
+  if (idx >= 0) PROVIDERS[idx] = normalized; else PROVIDERS.push(normalized);
+}
+
+export function registerProviderDefinitions(defs: ProviderDefinition[]): void {
+  for (const def of defs) registerProviderDefinition(def);
 }
 
 export function getPlan(providerId: string, planId?: string): PlanDefinition | undefined {

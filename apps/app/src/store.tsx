@@ -9,6 +9,10 @@ import type {
   Settings,
 } from "@tokenlens/core";
 import { getBackend } from "./backend";
+import {
+  allQuotas, computeOverview, formatMoney, getProvider, registerProviderDefinitions, toCny, worstQuota,
+} from "@tokenlens/core";
+import { canUseMobileWidget, updateMobileWidget, type MobileWidgetPayload } from "./mobileWidget";
 
 export type Tab = "overview" | "accounts" | "quotas" | "trends" | "subs" | "settings";
 
@@ -116,14 +120,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let alive = true;
     backend.load().then((d) => {
       if (!alive) return;
+      registerProviderDefinitions(d.providers ?? []);
       setData(d);
     }).catch((e) => {
       if (!alive) return;
       toast("读取本地数据失败：" + (e?.message ?? e), "error");
     }).finally(() => { if (alive) setLoading(false); });
-    const off = backend.onUpdate?.((d) => setData(d));
+    const off = backend.onUpdate?.((d) => { registerProviderDefinitions(d.providers ?? []); setData(d); });
     return () => { alive = false; off?.(); };
   }, [backend, toast]);
+
+  // Android 主屏幕小组件：每次数据/设置变化时同步载荷，非原生环境自动跳过。
+  useEffect(() => {
+    if (!data || !canUseMobileWidget()) return;
+    const s = data.settings;
+    const overview = computeOverview(data.connections, s);
+    const enabled = data.connections.filter((c) => c.enabled);
+    const sorted = [...enabled].sort((a, b) => {
+      const qa = worstQuota(a); const qb = worstQuota(b);
+      const ra = qa && !qa.unlimited ? qa.usedPct : 0; const rb = qb && !qb.unlimited ? qb.usedPct : 0;
+      const ba = a.snapshot?.balance ? toCny(a.snapshot.balance, s.fxUSDCNY) : 0;
+      const bb = b.snapshot?.balance ? toCny(b.snapshot.balance, s.fxUSDCNY) : 0;
+      return (rb * 10 - Math.min(bb, 500) * 0.05) - (ra * 10 - Math.min(ba, 500) * 0.05);
+    });
+    const rows: MobileWidgetPayload["rows"] = sorted.slice(0, 4).map((c) => {
+      const p = getProvider(c.providerId);
+      const snap = c.snapshot;
+      const tp = snap?.tokenPlan;
+      const worst = worstQuota(c);
+      const pct = tp?.remainingPct ?? (tp?.usedPct !== undefined ? 100 - tp.usedPct : worst ? 100 - worst.usedPct : undefined);
+      const balanceCny = snap?.balance ? toCny(snap.balance, s.fxUSDCNY) : null;
+      const primary = balanceCny !== null
+        ? formatMoney(balanceCny, "CNY", { hide: false })
+        : pct !== undefined ? `剩 ${Math.round(pct)}%` : c.lastError ? "同步失败" : "—";
+      const secondary = tp
+        ? `Token Plan${tp.specName ? ` · ${tp.specName}` : ""}${pct !== undefined ? ` · 剩 ${Math.round(pct)}%` : ""}`
+        : worst ? `${worst.label}${worst.unlimited ? " · 不限" : ` · 剩 ${Math.round(100 - worst.usedPct)}%`}` : snap?.sourceLabel ?? p.name;
+      const tone: "ok" | "warn" | "bad" | undefined = c.lastError ? "bad"
+        : pct !== undefined ? (pct <= 10 ? "bad" : pct <= 25 ? "warn" : "ok")
+        : balanceCny !== null && s.lowBalanceCny !== null && balanceCny < s.lowBalanceCny ? (balanceCny < s.lowBalanceCny * 0.5 ? "bad" : "warn") : "ok";
+      return {
+        name: c.label, providerId: c.providerId, color: p.color, primary, secondary,
+        progress: pct === undefined ? undefined : Math.max(0, Math.min(100, pct)), tone,
+      };
+    });
+    const theme = s.widgetTheme === "dark" ? "dark" : s.widgetTheme === "brand" ? "brand" : "light";
+    const payload: MobileWidgetPayload = {
+      theme, currency: "CNY", hideAmounts: s.hideAmounts,
+      totalBalance: overview.totalBalanceCny,
+      healthScore: overview.health.score,
+      activeCount: overview.activeCount, totalCount: overview.totalCount,
+      updatedAt: new Date().toISOString(), rows,
+    };
+    void updateMobileWidget(payload);
+  }, [data]);
 
   const refresh = useCallback(async (ids?: string[]) => {
     if (ids && ids.length) {

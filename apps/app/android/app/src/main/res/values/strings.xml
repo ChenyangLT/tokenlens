@@ -4,4 +4,25 @@
     <string name="title_activity_main">余量 TokenLens</string>
     <string name="package_name">com.tokenlens.app</string>
     <string name="custom_url_scheme">com.tokenlens.app</string>
+
+    <!-- TokenLens home screen widget -->
+    <string name="widget_name">余量 TokenLens</string>
+    <string name="widget_description">查看全部账户余额、健康分与各账户额度余量</string>
+    <string name="widget_brand_mark">余</string>
+    <string name="widget_brand_name">余量</string>
+    <string name="widget_brand_sub">TokenLens</string>
+    <string name="widget_total_label">全部账户余额</string>
+    <string name="widget_total_empty">¥ --</string>
+    <string name="widget_total_hidden">¥ ••••</string>
+    <string name="widget_health_chip">健康 %1$d</string>
+    <string name="widget_health_empty">健康 --</string>
+    <string name="widget_online">在线 %1$d/%2$d</string>
+    <string name="widget_online_empty">在线 --</string>
+    <string name="widget_updated">更新 %1$s</string>
+    <string name="widget_updated_empty">更新 --</string>
+    <string name="widget_empty_title">还没有账户数据</string>
+    <string name="widget_empty_hint">打开余量同步余额</string>
+    <string name="widget_status_ok">正常</string>
+    <string name="widget_status_warn">偏低</string>
+    <string name="widget_status_bad">告急</string>
 </resources>

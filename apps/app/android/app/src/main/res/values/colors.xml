@@ -4,4 +4,14 @@
     <color name="colorPrimaryDark">#17160F</color>
     <color name="colorAccent">#C7F24E</color>
     <color name="colorSurface">#F4F1EA</color>
+
+    <!-- Desktop widget palette -->
+    <color name="widget_ink">#17160F</color>
+    <color name="widget_accent">#C7F24E</color>
+    <color name="widget_text_dark">#F4F1EA</color>
+    <color name="widget_muted_dark">#9B9889</color>
+    <color name="widget_divider_dark">#2B2A1F</color>
+    <color name="widget_bar_ok">#A3D63C</color>
+    <color name="widget_bar_warn">#F2B03D</color>
+    <color name="widget_bar_bad">#F2685A</color>
 </resources>

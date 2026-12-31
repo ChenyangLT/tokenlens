@@ -10,6 +10,8 @@
 > v0.2 新增：34 家 AI 平台与「热门 / 国内 / 海外 / 编程套餐 / 按量 API / 订阅」筛选；通义千问、阿里云、百度千帆、小米 MiMo、MiniMax、TokenRhythm、Ollama、Factory、Cline、CommandCode、OpenKodo 等真实后台读数；5 小时 / 5 天 / 每周 / 每月 / 加量包细分窗口与秒级重置倒计时；高峰 / 谷时时段与切换提醒；Tibo 重置雷达；按账户单独设置余额 / 额度告警阈值与静音。
 >
 > v0.2.1 新增：**应用内浏览器登录自动获取**——桌面端点「打开登录窗口」在独立会话中登录后自动保存 Cookie 并拉取余额 / 套餐（千问、百度千帆、小米 MiMo、TokenRhythm），Android 端使用原生 WebView 登录；千问 Token Plan 详情页完整展示套餐状态、生效 / 到期时间、剩余天数、自动续费、额度剩余与重置、5 小时 / 月额度配置、加油包、近 7 天 Token 用量（输入 / 输出 / 图片 / 缓存）与支持模型；额度进度统一为带渐变的条形进度条；下拉菜单改用 Portal 避免被卡片遮挡。
+>
+> v0.3 新增：**桌面浮窗升级**——开机自启动只打开浮窗（若已开启）、记忆主屏 / 副屏位置并支持一键还原、新增「悬浮窗 / 任务栏右侧展开框」两种显示方式、浮窗主题 / 强调色 / 圆角 / 字号 / 内容模块可调；**主界面重构**——余额与 Token Plan 并排置顶（侧栏同步），花费节奏接入 DeepSeek / 千问官网按天用量，额度哨兵自适应布局；**AI 平台状态集合栏**与异常提醒、GitHub 更新检测；DeepSeek 卡片展示峰谷时段，账户卡片默认展示 Token Plan 全部字段；**卡片背景自定义**（纯色 / 普通渐变 / 动态渐变 / 流沙渐变 / 图片，可全局或按服务商覆盖）；**插件系统**（卡片背景、状态源、自定义服务商）与[插件开发文档](docs/PLUGINS.md)；Android 主屏幕小组件；Windows 通知统一显示「余量 TokenLens」。
 
 > 暖米白 + 墨黑 + 荧光绿，支持浅色 / 深色 / 跟随系统。
 
@@ -35,18 +37,18 @@ pnpm dev:desktop       # 桌面端：自动启动 Vite + Electron 主进程 + �
 pnpm build             # core → app(web) → desktop(dist)
 pnpm desktop:start     # 直接运行打包后的桌面端
 pnpm desktop:pack      # 生成 Windows 安装包与便携版，输出在 apps/desktop/release
-# → TokenLens-Setup-0.2.1-x64.exe（安装版） / TokenLens-Portable-0.2.1-x64.exe（便携版）
+# → TokenLens-Setup-0.3.0-x64.exe（安装版） / TokenLens-Portable-0.3.0-x64.exe（便携版）
 ```
 
 构建后的网页在 `apps/app/dist`，桌面端在 `apps/desktop/dist`。
 
-### 已构建好的安装包（v0.2.1）
+### 已构建好的安装包（v0.3.0）
 
 统一放在仓库根目录 `release/`：
 
-- `release/TokenLens-Setup-0.2.1-x64.exe` — Windows 安装版（NSIS，x64）
-- `release/TokenLens-Portable-0.2.1-x64.exe` — Windows 便携版（x64）
-- `release/TokenLens-0.2.1-android.apk` — Android 已签名 Release 安装包（minSdk 23 / Android 6.0+）
+- `release/TokenLens-Setup-0.3.0-x64.exe` — Windows 安装版（NSIS，x64）
+- `release/TokenLens-Portable-0.3.0-x64.exe` — Windows 便携版（x64）
+- `release/TokenLens-0.3.0-android.apk` — Android 已签名 Release 安装包（minSdk 23 / Android 6.0+）
 
 Windows 安装包未做代码签名，首次运行可能被 SmartScreen 提示「更多信息 → 仍要运行」。
 
@@ -195,7 +197,7 @@ Android 12+ 使用品牌深色启动屏（#17160F + 荧光绿环标）；启动�
 
 - 本工具只读取 AI 服务商公开 / 官方的用量、余额、额度接口，或你在本机填写的订阅信息；不代充值、不修改账户。
 - 余额、套餐与配额以各服务商控制台为准，汇率来自公开接口（失败时回退到另一数据源，仍失败则保留上次值）。
-- 已实际验证：Windows 安装版 / 便携版启动与双窗口、Android 14 模拟器（x86_64）安装运行与主页面渲染；v0.2.1 的应用内登录（真实千问账号登录后自动拉取 Token Plan）、Token Plan 详情全部字段、渐变进度条与菜单叠加层级已在桌面端实测通过，核心单测 11 项通过。
+- 已实际验证：Windows 安装版 / 便携版启动与双窗口、Android 14 模拟器（x86_64）安装运行与主页面渲染；v0.2.1 的应用内登录（真实千问账号登录后自动拉取 Token Plan）、Token Plan 详情全部字段、渐变进度条与菜单叠加层级已在桌面端实测通过，核心单测 14 项通过。
 
 ---
 

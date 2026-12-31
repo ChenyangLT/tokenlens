@@ -3,6 +3,8 @@
 interface DesktopBridge {
   invoke(method: string, ...args: any[]): Promise<any>;
   onUpdate(cb: (data: import("@tokenlens/core").AppDataView) => void): () => void;
+  onWidgetVisibility?(cb: (visible: boolean) => void): () => void;
+  isWidgetVisible?(): boolean;
   openExternal(url: string): Promise<void>;
   platform: string;
   versions?: { app?: string; electron?: string; chrome?: string };
@@ -10,6 +12,8 @@ interface DesktopBridge {
     openDashboard(): void;
     openWidget(): void;
     hideWidget(): void;
+    setWidgetEnabled?(enabled: boolean): void;
+    resetWidgetPosition?(): void;
     togglePin(pinned: boolean): void;
     setWidgetHeight(height: number): void;
     quit(): void;

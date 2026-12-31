@@ -7,11 +7,12 @@ import {
 } from "@tokenlens/core";
 import {
   AlertTriangle, ArrowRight, ArrowUpRight, CalendarClock, Check, ChevronRight, Clock, CreditCard, Gauge, Info, PiggyBank, Plus, RefreshCw,
-  PiggyBank as Piggy, Sparkles, TrendingUp, Wallet, Zap, Hourglass, Target, ReceiptText, Radar, BellRing, Flame, TimerReset,
+  PiggyBank as Piggy, Sparkles, TrendingUp, Wallet, Zap, Hourglass, ReceiptText, Radar, BellRing, Flame, TimerReset,
 } from "lucide-react";
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { Bar, CountUp, EmptyState, PageHead, ProviderMark, Ring, SectionHead, Segmented, Tag, TrendChart, useNow } from "../components/ui";
+import { CardSurface, resolveCardBackground } from "../components/CardBackground";
 
 export function useOverviewData() {
   const { data } = useApp();
@@ -95,7 +96,8 @@ export default function Overview() {
   const todayDelta = todaySeries && yesterdaySeries && yesterdaySeries.spendCny > 0
     ? ((todaySeries.apiSpendCny - yesterdaySeries.apiSpendCny) / yesterdaySeries.apiSpendCny) * 100 : null;
   const balanceDisplaySub = currency === "CNY" ? `≈ ${formatMoney(overview.totalBalanceCny / fx, "USD", { hide })}` : `≈ ${formatMoney(overview.totalBalanceCny, "CNY", { hide })}`;
-  const quotaProviders = connections.filter((c) => c.enabled && allQuotas(c).length > 0).slice(0, 4);
+  const quotaProviders = connections.filter((c) => c.enabled && allQuotas(c).length > 0 && !c.snapshot?.tokenPlan);
+  const tokenPlans = connections.filter((c) => c.enabled && c.snapshot?.tokenPlan);
   const topProviders = breakdown.filter((b) => b.balanceCny > 0).slice(0, 5);
   const topTotal = topProviders.reduce((a, b) => a + b.balanceCny, 0);
 
@@ -136,28 +138,6 @@ export default function Overview() {
               <span>{overview.activeCount} 个账户在线</span>
               {overview.errorCount > 0 && <><span className="hero-sep" /><span className="hero-warn">{overview.errorCount} 个同步异常</span></>}
             </div>
-            <div className="hero-metrics">
-              <div>
-                <small>本月总支出</small>
-                <strong>{cnyFmt(overview.monthSpendAllCny)}</strong>
-                <span>API + 订阅</span>
-              </div>
-              <div>
-                <small>今日消耗</small>
-                <strong>{cnyFmt(overview.todaySpendCny)}</strong>
-                <span>{todayDelta === null ? "暂无对比" : `较昨日 ${todayDelta >= 0 ? "↑" : "↓"} ${Math.abs(todayDelta).toFixed(0)}%`}</span>
-              </div>
-              <div>
-                <small>订阅月费</small>
-                <strong>{cnyFmt(overview.subscriptionMonthlyCny)}</strong>
-                <span>{subs.length} 个订阅</span>
-              </div>
-              <div>
-                <small>可用时长</small>
-                <strong>{overview.runwayMonths === null ? "—" : overview.runwayMonths >= 12 ? "1 年+" : `${overview.runwayMonths.toFixed(1)} 个月`}</strong>
-                <span>按本月 API 消耗</span>
-              </div>
-            </div>
           </div>
           <div className="hero-side">
             <div className="hero-health">
@@ -178,6 +158,60 @@ export default function Overview() {
             </div>
           </div>
         </div>
+      </section>
+
+      <section className="block enter token-plan-block">
+        <SectionHead
+          title="Token Plan 额度"
+          desc="和账户余额放在一起，套餐还剩多少一眼就看到"
+          action={<button className="link-btn" onClick={() => setTab("accounts")}>全部账户 <ChevronRight size={14} /></button>}
+        />
+        {tokenPlans.length === 0 ? (
+          <div className="card soft-empty">
+            <div className="soft-empty-icon"><Zap size={22} /></div>
+            <div>
+              <strong>还没有 Token Plan 套餐</strong>
+              <p>接入千问 Token Plan、Kimi Code 等套餐后，剩余额度、到期时间与自动续费会固定显示在余额下方。</p>
+            </div>
+            <button className="btn btn-ghost btn-sm" onClick={() => openAdd({ providerId: "qwen" })}>接入 Token Plan</button>
+          </div>
+        ) : (
+          <div className="overview-tp-grid">
+            {tokenPlans.map((c) => {
+              const tp = c.snapshot!.tokenPlan!;
+              const pct = tp.remainingPct ?? (tp.totalCredits && tp.remainingCredits !== undefined ? (tp.remainingCredits / tp.totalCredits) * 100 : 0);
+              const p = getProvider(c.providerId);
+              return (
+                <CardSurface
+                  key={c.id}
+                  as="button"
+                  className="overview-tp-card"
+                  config={resolveCardBackground(settings, c.providerId)}
+                  onClick={() => openDetail(c.id)}
+                >
+                  <div className="otp-head">
+                    <ProviderMark providerId={c.providerId} size={38} rounded={12} />
+                    <div className="otp-title">
+                      <strong>{c.label}</strong>
+                      <span>{[tp.edition, tp.specName ?? tp.specCode].filter(Boolean).join(" · ") || p.name}</span>
+                    </div>
+                    <span className={`otp-pct ${pct <= 15 ? "is-low" : pct <= 35 ? "is-mid" : ""}`}>剩余 {pct.toFixed(1)}%</span>
+                  </div>
+                  <div className="otp-num">
+                    <strong>{settings.hideAmounts ? "••••" : tp.remainingCredits !== undefined ? tp.remainingCredits.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}</strong>
+                    {tp.totalCredits ? <small>/ {tp.totalCredits.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} Credits</small> : null}
+                  </div>
+                  <Bar pct={pct} tone={pct <= 15 ? "danger" : pct <= 35 ? "orange" : "green"} height={7} />
+                  <div className="otp-foot">
+                    <span>{tp.remainingDays !== undefined ? `剩余 ${tp.remainingDays} 天` : tp.status ?? p.name}</span>
+                    <span>{tp.autoRenew ? "自动续费" : "不自动续费"}</span>
+                    {tp.endAt && <span>到期 {formatDate(tp.endAt)}</span>}
+                  </div>
+                </CardSurface>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <section className="stat-grid enter-stagger">
@@ -213,15 +247,11 @@ export default function Overview() {
           </div>
         </div>
         <div className="stat-card">
-          <div className="stat-icon stat-icon-ink"><Target size={19} /></div>
+          <div className="stat-icon stat-icon-ink"><Hourglass size={19} /></div>
           <div className="stat-body">
-            <span className="stat-label">额度健康分</span>
-            <strong className="stat-value">{overview.health.score}<small> / 100</small></strong>
-            <div className="stat-breakdown">
-              <span>额度 <b>{overview.health.quotaScore}</b></span>
-              <span>余额 <b>{overview.health.balanceScore}</b></span>
-              <span>续航 <b>{overview.health.runwayScore}</b></span>
-            </div>
+            <span className="stat-label">可用时长</span>
+            <strong className="stat-value">{overview.runwayMonths === null ? "—" : overview.runwayMonths >= 12 ? "1 年+" : `${overview.runwayMonths.toFixed(1)} 个月`}</strong>
+            <span className="stat-sub">按本月 API 消耗估算 · 健康分 {overview.health.score}</span>
           </div>
         </div>
       </section>

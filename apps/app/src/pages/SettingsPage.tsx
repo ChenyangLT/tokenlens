@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
-import { PROVIDERS, formatMoney, getProvider, type Settings } from "@tokenlens/core";
+import { PROVIDERS, formatMoney, getProvider, relativeTime, type CardBackgroundConfig, type PluginSummary, type Settings } from "@tokenlens/core";
 import {
-  Bell, Check, ChevronRight, CircleDollarSign, Cloud, Download, ExternalLink, Eye, EyeOff, FileJson, Flame, Globe2, HardDriveDownload, Info, Laptop,
-  LayoutDashboard, Lock, MonitorSmartphone, Moon, Palette, Radar, RefreshCw, RotateCcw, Save, ScanSearch, Settings2, ShieldCheck, Smartphone, Sun, Trash2, Upload, Wallet, Wand2,
+  Activity, ArrowUpCircle, Bell, BellRing, Check, ChevronRight, CircleDollarSign, Cloud, Download, ExternalLink, Eye, EyeOff, FileJson, Flame, FolderOpen, Globe2, HardDriveDownload, Image as ImageIcon, Info, Laptop,
+  LayoutDashboard, Lock, MonitorSmartphone, Moon, PackageOpen, Palette, Pin, Play, Puzzle, Radar, RefreshCw, RotateCcw, Save, ScanSearch, Settings2, ShieldCheck, Smartphone, Sun, Trash2, Upload, Wallet, Wand2,
 } from "lucide-react";
 import { useApp } from "../store";
 import { isDesktop, openExternal } from "../backend";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Field, IconBtn, Kbd, PageHead, ProviderMark, SectionHead, Segmented, Spinner, Tag, Toggle, useCopy } from "../components/ui";
+import { CARD_BG_KINDS, CardBackgroundPreview, resolveCardBackground } from "../components/CardBackground";
+import { canUseMobileWidget, requestPinMobileWidget } from "../mobileWidget";
 
 function useDraftNumber(value: number, onCommit: (n: number) => void) {
   const [text, setText] = useState(String(value));
@@ -21,12 +23,15 @@ function useDraftNumber(value: number, onCommit: (n: number) => void) {
 }
 
 export default function SettingsPage() {
-  const { data, saveSettings, refreshFx, fxRefreshing, exportVault, importVault, importDemo, clearAll, confirm, toast, refresh, refreshing } = useApp();
+  const { data, backend, applyData, saveSettings, refreshFx, fxRefreshing, exportVault, importVault, importDemo, clearAll, confirm, toast, refresh, refreshing } = useApp();
   const s = data?.settings;
   const fileRef = useRef<HTMLInputElement>(null);
   const [importText, setImportText] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [pluginBusy, setPluginBusy] = useState<string | null>(null);
   const [copy] = useCopy();
   const budget = useDraftNumber(s?.monthlyBudget ?? 0, (n) => void saveSettings({ monthlyBudget: n }));
   const lowBal = useDraftNumber(s?.lowBalanceCny ?? 10, (n) => void saveSettings({ lowBalanceCny: n }));
@@ -95,6 +100,74 @@ export default function SettingsPage() {
     const cur = s.widgetProviderIds ?? [];
     const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
     patch({ widgetProviderIds: next });
+  };
+
+  const refreshStatusesNow = async () => {
+    if (!backend.refreshStatuses || statusBusy) return;
+    setStatusBusy(true);
+    try {
+      const next = await backend.refreshStatuses();
+      applyData(next);
+      const bad = (next.statuses?.services ?? []).filter((x) => x.level === "outage" || x.level === "degraded" || x.level === "maintenance").length;
+      toast(bad ? `状态已更新，${bad} 个平台有异常` : "状态已更新，全部平台运行正常", bad ? "warning" : "success");
+    } catch (e: any) { toast(e?.message ?? "状态刷新失败", "error"); }
+    finally { setStatusBusy(false); }
+  };
+
+  const checkUpdateNow = async () => {
+    if (!backend.checkUpdate || updateBusy) return;
+    setUpdateBusy(true);
+    try {
+      const info = await backend.checkUpdate(true);
+      if (data) applyData({ ...data, update: info });
+      if (info.error) toast("检查更新失败：" + info.error, "error");
+      else if (info.hasUpdate) toast(`发现新版本 v${info.latestVersion}`, "success");
+      else toast("当前已是最新版本", "success");
+    } catch (e: any) { toast(e?.message ?? "检查更新失败", "error"); }
+    finally { setUpdateBusy(false); }
+  };
+
+  const reloadPlugins = async () => {
+    const bridge = window.tokenlensDesktop;
+    if (!bridge || pluginBusy) return;
+    setPluginBusy("reload");
+    try {
+      await bridge.invoke("reloadPlugins");
+      applyData(await backend.load());
+      toast("插件已重新加载", "success");
+    } catch (e: any) { toast(e?.message ?? "重载插件失败", "error"); }
+    finally { setPluginBusy(null); }
+  };
+
+  const togglePlugin = async (p: PluginSummary) => {
+    const bridge = window.tokenlensDesktop;
+    if (!bridge) return;
+    setPluginBusy(p.id);
+    try {
+      await bridge.invoke("setPluginEnabled", p.id, !p.enabled);
+      applyData(await backend.load());
+      toast(p.enabled ? `已停用插件 ${p.name}` : `已启用插件 ${p.name}`, "success");
+    } catch (e: any) { toast(e?.message ?? "操作插件失败", "error"); }
+    finally { setPluginBusy(null); }
+  };
+
+  const installPlugin = async () => {
+    const bridge = window.tokenlensDesktop;
+    if (!bridge || pluginBusy) return;
+    setPluginBusy("install");
+    try {
+      const res = await bridge.invoke("installPluginFolder");
+      if (res && res.cancelled) return;
+      applyData(await backend.load());
+      if (res?.id) toast(`已安装插件 ${res.name ?? res.id}`, "success");
+    } catch (e: any) { toast(e?.message ?? "安装插件失败", "error"); }
+    finally { setPluginBusy(null); }
+  };
+
+  const pinMobileWidget = async () => {
+    const ok = await requestPinMobileWidget();
+    if (ok) toast("已请求添加主屏幕小组件，请按系统提示确认", "success");
+    else toast("当前设备不支持直接添加，请长按桌面空白处从小组件列表添加「余量」", "info");
   };
 
   return (
@@ -183,6 +256,57 @@ export default function SettingsPage() {
               <div className="sr-label"><div className="sr-icon"><RefreshCw size={18} /></div><div><strong>额度重置提醒</strong><span>套餐额度窗口重置时通知</span></div></div>
               <Toggle checked={s.notifications.reset} onChange={(v) => patch({ notifications: { ...s.notifications, reset: v } })} label="额度重置提醒" />
             </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><BellRing size={18} /></div><div><strong>平台状态异常提醒</strong><span>DeepSeek、OpenAI、Claude、GitHub 等平台出现故障或性能下降时通知</span></div></div>
+              <Toggle checked={s.notifications.systemStatus !== false} onChange={(v) => patch({ notifications: { ...s.notifications, systemStatus: v } })} label="平台状态异常提醒" />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><ArrowUpCircle size={18} /></div><div><strong>软件更新提醒</strong><span>GitHub 发布新版本时通知我</span></div></div>
+              <Toggle checked={s.notifications.update !== false} onChange={(v) => patch({ notifications: { ...s.notifications, update: v } })} label="软件更新提醒" />
+            </div>
+          </section>
+
+          <section className="card settings-card enter" id="set-status">
+            <SectionHead title="平台状态监控" desc="集中监控 DeepSeek、OpenAI、Anthropic、GitHub 等 AI 服务的运行状态" action={<button className="btn btn-ghost btn-sm" disabled={statusBusy || !backend.refreshStatuses} onClick={() => void refreshStatusesNow()}><RefreshCw size={14} className={statusBusy ? "spin" : ""} /> {statusBusy ? "检测中…" : "立即检测"}</button>} />
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><Activity size={18} /></div><div><strong>启用状态监控</strong><span>总览顶部展示各平台实时状态，异常时标红提醒</span></div></div>
+              <Toggle checked={s.statusMonitorEnabled !== false} onChange={(v) => patch({ statusMonitorEnabled: v })} label="启用状态监控" />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><Bell size={18} /></div><div><strong>状态异常时通知</strong><span>有平台进入服务中断、性能下降或维护时弹出系统通知</span></div></div>
+              <Toggle checked={s.statusAlerts !== false} onChange={(v) => patch({ statusAlerts: v })} label="状态异常通知" />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><RefreshCw size={18} /></div><div><strong>状态检查间隔</strong><span>后台自动拉取各平台状态页的频率</span></div></div>
+              <Select value={String(s.statusIntervalMinutes ?? 15)} onChange={(v) => patch({ statusIntervalMinutes: Number(v) })} options={[{ value: "5", label: "每 5 分钟" }, { value: "10", label: "每 10 分钟" }, { value: "15", label: "每 15 分钟" }, { value: "30", label: "每 30 分钟" }, { value: "60", label: "每 1 小时" }, { value: "120", label: "每 2 小时" }]} />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><Globe2 size={18} /></div><div><strong>最近状态数据</strong><span>{data?.statuses?.fetchedAt ? `更新于 ${new Date(data.statuses.fetchedAt).toLocaleString("zh-CN")}` : "尚未获取，点击右上角立即检测"}</span></div></div>
+              <span className={`set-pill ${(data?.statuses?.services ?? []).some((x) => x.level === "outage" || x.level === "degraded" || x.level === "maintenance") ? "warn" : "ok"}`}>{(data?.statuses?.services ?? []).length ? `${(data.statuses?.services ?? []).filter((x) => x.level === "outage" || x.level === "degraded" || x.level === "maintenance").length} 个异常 / ${data.statuses?.services.length} 个平台` : "暂无数据"}</span>
+            </div>
+          </section>
+
+          <section className="card settings-card enter" id="set-updates">
+            <SectionHead title="软件更新" desc="自动检测 GitHub 上的新版本发布" action={<button className="btn btn-ghost btn-sm" disabled={updateBusy || !backend.checkUpdate} onClick={() => void checkUpdateNow()}><RefreshCw size={14} className={updateBusy ? "spin" : ""} /> {updateBusy ? "检查中…" : "检查更新"}</button>} />
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><ArrowUpCircle size={18} /></div><div><strong>自动检查更新</strong><span>定期访问 GitHub Releases 检查是否有新版本</span></div></div>
+              <Toggle checked={s.updateCheckEnabled !== false} onChange={(v) => patch({ updateCheckEnabled: v })} label="自动检查更新" />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><Bell size={18} /></div><div><strong>发现新版本时通知</strong><span>桌面端弹出系统通知，主界面顶部也会出现更新横幅</span></div></div>
+              <Toggle checked={s.notifications.update !== false} onChange={(v) => patch({ notifications: { ...s.notifications, update: v } })} label="更新提醒" />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><RefreshCw size={18} /></div><div><strong>检查间隔</strong><span>多久自动检查一次新版本</span></div></div>
+              <Select value={String(s.updateCheckIntervalHours ?? 12)} onChange={(v) => patch({ updateCheckIntervalHours: Number(v) })} options={[{ value: "1", label: "每 1 小时" }, { value: "6", label: "每 6 小时" }, { value: "12", label: "每 12 小时" }, { value: "24", label: "每天" }, { value: "72", label: "每 3 天" }, { value: "168", label: "每周" }]} />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><Info size={18} /></div><div><strong>当前版本</strong><span>{data?.update?.error ? `上次检查失败：${data.update.error}` : data?.update?.checkedAt ? `上次检查 ${relativeTime(data.update.checkedAt, new Date())}${data.update.latestVersion ? ` · 最新 v${data.update.latestVersion}` : ""}` : "尚未检查"}</span></div></div>
+              <div className="set-inline">
+                <span className="set-pill">v{isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.0" : "0.3.0-pwa"}</span>
+                {data?.update?.hasUpdate && <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>前往下载 <ExternalLink size={12} /></button>}
+              </div>
+            </div>
           </section>
 
           <section className="card settings-card enter">
@@ -203,9 +327,50 @@ export default function SettingsPage() {
         </div>
 
         <div className="settings-col">
+          <section className="card settings-card enter" id="set-card-bg">
+            <SectionHead title="卡片背景" desc="自定义账户卡片与浮窗的背景：纯色、渐变、动态渐变、流沙渐变或图片" />
+            <BackgroundEditor settings={s} providersInUse={providersInUse} plugins={data?.plugins ?? []} onChange={(p) => patch(p)} />
+          </section>
+
           {isDesktop() ? (
             <section className="card settings-card enter">
               <SectionHead title="桌面浮窗" desc="透明置顶小窗，常驻桌面随时看余额" action={<button className="btn btn-ghost btn-sm" onClick={() => window.tokenlensDesktop?.windowControls.openWidget()}><LayoutDashboard size={14} /> 打开浮窗</button>} />
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><MonitorSmartphone size={18} /></div><div><strong>启用桌面浮窗</strong><span>关闭后开机启动只保留托盘，主界面侧栏按钮可随时重新显示</span></div></div>
+                <Toggle checked={s.widgetEnabled !== false} onChange={(v) => { patch({ widgetEnabled: v }); window.tokenlensDesktop?.windowControls.setWidgetEnabled?.(v); }} label="启用桌面浮窗" />
+              </div>
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><Pin size={18} /></div><div><strong>显示方式</strong><span>独立浮窗可自由摆放并记忆位置；任务栏模式紧贴右侧系统托盘区域展开</span></div></div>
+                <Select value={s.widgetDisplayMode ?? "floating"} onChange={(v) => patch({ widgetDisplayMode: v as Settings["widgetDisplayMode"] })} options={[{ value: "floating", label: "桌面浮窗（可拖动）" }, { value: "taskbar", label: "任务栏紧贴右侧展开框" }]} />
+              </div>
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><RotateCcw size={18} /></div><div><strong>还原浮窗位置</strong><span>当前已记忆显示器与坐标；一键回到当前屏幕右上角</span></div></div>
+                <button className="btn btn-ghost btn-sm" onClick={() => window.tokenlensDesktop?.windowControls.resetWidgetPosition?.()}><RotateCcw size={14} /> 一键还原位置</button>
+              </div>
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><Palette size={18} /></div><div><strong>浮窗主题</strong><span>决定浮窗的底色与文字对比度</span></div></div>
+                <Select value={s.widgetTheme ?? "light"} onChange={(v) => patch({ widgetTheme: v as Settings["widgetTheme"] })} options={[{ value: "light", label: "暖纸张" }, { value: "dark", label: "墨黑" }, { value: "glass", label: "毛玻璃" }, { value: "brand", label: "荧光绿品牌" }]} />
+              </div>
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><Palette size={18} /></div><div><strong>强调色</strong><span>浮窗中的进度条、数字与高亮色</span></div></div>
+                <Select value={s.widgetAccent ?? "lime"} onChange={(v) => patch({ widgetAccent: v as Settings["widgetAccent"] })} options={[{ value: "lime", label: "荧光绿" }, { value: "orange", label: "活力橙" }, { value: "blue", label: "海湾蓝" }, { value: "violet", label: "星光紫" }, { value: "ink", label: "墨黑" }]} />
+              </div>
+              <div className="setting-row column">
+                <div className="sr-label"><div className="sr-icon"><LayoutDashboard size={18} /></div><div><strong>圆角大小</strong><span>当前 {s.widgetRadius ?? 18}px</span></div></div>
+                <input type="range" min={4} max={32} step={1} value={s.widgetRadius ?? 18} onChange={(e) => patch({ widgetRadius: Number(e.target.value) })} className="range" aria-label="浮窗圆角" />
+              </div>
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><Settings2 size={18} /></div><div><strong>字号缩放</strong><span>按屏幕习惯调整浮窗整体文字大小</span></div></div>
+                <Segmented value={s.widgetFontScale ?? "md"} onChange={(v) => patch({ widgetFontScale: v as Settings["widgetFontScale"] })} options={[{ value: "sm", label: "小" }, { value: "md", label: "标准" }, { value: "lg", label: "大" }]} />
+              </div>
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><Check size={18} /></div><div><strong>显示内容</strong><span>按需决定浮窗里出现哪些模块</span></div></div>
+                <div className="pick-inline">
+                  <label className="mini-check"><input type="checkbox" checked={s.widgetShowHero !== false} onChange={(e) => patch({ widgetShowHero: e.target.checked })} /> 总余额</label>
+                  <label className="mini-check"><input type="checkbox" checked={s.widgetShowTokenPlan !== false} onChange={(e) => patch({ widgetShowTokenPlan: e.target.checked })} /> Token Plan</label>
+                  <label className="mini-check"><input type="checkbox" checked={s.widgetShowStatus !== false} onChange={(e) => patch({ widgetShowStatus: e.target.checked })} /> 平台状态</label>
+                </div>
+              </div>
               <div className="setting-row">
                 <div className="sr-label"><div className="sr-icon"><MonitorSmartphone size={18} /></div><div><strong>始终置顶</strong><span>浮窗始终显示在其他窗口上方</span></div></div>
                 <Toggle checked={s.widgetAlwaysOnTop} onChange={(v) => { patch({ widgetAlwaysOnTop: v }); window.tokenlensDesktop?.windowControls.togglePin(v); }} label="始终置顶" />
@@ -253,6 +418,63 @@ export default function SettingsPage() {
             </section>
           )}
 
+          <section className="card settings-card enter" id="set-mobile">
+            <SectionHead title="手机端与小组件" desc="手机 APP 专享的主屏幕小组件与卡片显示" />
+            {canUseMobileWidget() && (
+              <div className="setting-row">
+                <div className="sr-label"><div className="sr-icon"><Smartphone size={18} /></div><div><strong>添加主屏幕小组件</strong><span>在桌面直接看到总余额、健康分与最多 4 个账户 / Token Plan</span></div></div>
+                <button className="btn btn-primary btn-sm" onClick={() => void pinMobileWidget()}><Pin size={14} /> 添加到桌面</button>
+              </div>
+            )}
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><Smartphone size={18} /></div><div><strong>卡片式小组件</strong><span>手机端把账户卡片改成更紧凑的桌面小组件样式，一屏看到更多余额</span></div></div>
+              <Toggle checked={s.mobileWidgetCards !== false} onChange={(v) => patch({ mobileWidgetCards: v })} label="手机卡片式小组件" />
+            </div>
+            {!canUseMobileWidget() && (
+              <p className="data-note"><Info size={13} /> 当前环境未检测到 Android 主屏幕小组件。安装余量 Android 版后，可在这里一键添加到桌面，或在桌面长按选择「小组件 → 余量」。</p>
+            )}
+            {canUseMobileWidget() && (
+              <p className="data-note"><Info size={13} /> 小组件会在每次刷新余额后自动更新；如果桌面没有立即变化，下拉刷新或重新打开应用一次即可。</p>
+            )}
+          </section>
+
+          <section className="card settings-card enter" id="set-plugins">
+            <SectionHead title="插件" desc="由社区编写的卡片背景、平台状态源与自定义服务商" action={<div className="set-inline"><button className="btn btn-ghost btn-sm" onClick={() => openExternal("https://github.com/ChenyangLT/tokenlens/blob/main/docs/PLUGINS.md")}><ExternalLink size={13} /> 开发文档</button>{isDesktop() && <button className="btn btn-ghost btn-sm" disabled={pluginBusy === "reload"} onClick={() => void reloadPlugins()}><RefreshCw size={13} className={pluginBusy === "reload" ? "spin" : ""} /> 重新加载</button>}</div>} />
+            {isDesktop() ? (
+              <>
+                <div className="install-bar">
+                  <button className="btn btn-primary btn-sm" disabled={pluginBusy === "install"} onClick={() => void installPlugin()}><FolderOpen size={14} /> {pluginBusy === "install" ? "安装中…" : "从文件夹安装插件"}</button>
+                  <button className="btn btn-ghost btn-sm" onClick={() => void window.tokenlensDesktop?.invoke("openPluginsFolder")}><PackageOpen size={14} /> 打开插件目录</button>
+                </div>
+                {(data?.plugins ?? []).length === 0 ? (
+                  <div className="plugin-empty"><Puzzle size={22} /><div><strong>还没有安装插件</strong><span>下载插件文件夹后点击「从文件夹安装」，或把文件夹放到插件目录再点「重新加载」。</span></div></div>
+                ) : (
+                  <div className="plugin-list">
+                    {(data?.plugins ?? []).map((p) => (
+                      <div key={p.id} className={`plugin-item ${p.enabled ? "is-on" : "is-off"} ${p.error ? "has-error" : ""}`}>
+                        <div className="pi-main">
+                          <div className="pi-title"><strong>{p.name}</strong><span className="pi-ver">v{p.version}</span>{p.error ? <Tag tone="orange">加载失败</Tag> : p.enabled ? <Tag tone="green">已启用</Tag> : <Tag tone="neutral">已停用</Tag>}</div>
+                          <p>{p.description || "未提供描述"}</p>
+                          <div className="pi-meta">
+                            {p.author && <span>作者 {p.author}</span>}
+                            <span>{p.cardBackgrounds.length} 个背景</span>
+                            <span>{p.statusSources.length} 个状态源</span>
+                            <span>{p.providers.length} 个服务商</span>
+                          </div>
+                          {p.error && <div className="pi-error">{p.error}</div>}
+                        </div>
+                        <Toggle checked={p.enabled && !p.error} disabled={Boolean(p.error)} onChange={() => void togglePlugin(p)} label={`启用插件 ${p.name}`} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="data-note"><Info size={13} /> 插件在本机运行，可以读取你传入的数据与网络；请只安装你信任的插件。开发文档与示例见仓库 <code>docs/PLUGINS.md</code>。</p>
+              </>
+            ) : (
+              <div className="plugin-empty"><Puzzle size={22} /><div><strong>桌面端支持插件</strong><span>插件由 JavaScript 编写，需要在桌面端加载。你可以在 GitHub 查看开发文档，为社区贡献卡片背景、状态源或新的 AI 服务商。</span></div></div>
+            )}
+          </section>
+
           <section className="card settings-card enter">
             <SectionHead title="数据与备份" desc="所有数据默认只保存在本机；你随时可以导出带走" />
             <div className="backup-row">
@@ -286,12 +508,14 @@ export default function SettingsPage() {
               <div className="about-logo"><span className="live-dot" /></div>
               <div>
                 <strong>余量 TokenLens</strong>
-            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.2.1" : "0.2.1-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
+            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.0" : "0.3.0-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
               </div>
               <Tag tone="green">桌面 + 手机</Tag>
             </div>
             <ul className="about-links">
-              <li><button onClick={() => openExternal("https://github.com")}><Info size={15} /> 使用说明与常见问题 <ExternalLink size={13} /></button></li>
+              <li><button onClick={() => openExternal("https://github.com/ChenyangLT/tokenlens")}><Info size={15} /> 使用说明与常见问题 <ExternalLink size={13} /></button></li>
+              <li><button onClick={() => openExternal("https://github.com/ChenyangLT/tokenlens/blob/main/docs/PLUGINS.md")}><Puzzle size={15} /> 插件开发文档 <ExternalLink size={13} /></button></li>
+              <li><button onClick={() => openExternal("https://github.com/ChenyangLT/tokenlens/releases")}><ArrowUpCircle size={15} /> 检查 GitHub 发布页 <ExternalLink size={13} /></button></li>
               <li><button onClick={() => openExternal("https://platform.deepseek.com")}><Globe2 size={15} /> DeepSeek 开放平台 <ExternalLink size={13} /></button></li>
               <li><button onClick={() => { void copy("tokenlens"); toast("已复制，可粘贴到反馈里", "success"); }}><FileJson size={15} /> 复制诊断标识 <Kbd>tokenlens</Kbd></button></li>
             </ul>
@@ -309,6 +533,155 @@ export default function SettingsPage() {
           onClose={() => { if (busy !== "import") { setImportOpen(false); setImportText(null); } }}
         />
       )}
+    </div>
+  );
+}
+
+const CARD_BG_PRESETS: { id: string; name: string; config: CardBackgroundConfig }[] = [
+  { id: "paper", name: "暖纸张", config: { kind: "gradient", from: "#F7F4EC", via: "#EFEAD9", to: "#E3DDC8", angle: 135 } },
+  { id: "sand-sun", name: "流沙 · 暖阳", config: { kind: "sand", from: "#FBF0D6", via: "#F3D08A", to: "#E5A24B", colors: ["#FFF3D0", "#F6C667", "#E9973F"], angle: 120, speed: 18, grain: 0.7, text: "dark" } },
+  { id: "sand-dusk", name: "流沙 · 暮色", config: { kind: "sand", from: "#2A1B12", via: "#6B3A21", to: "#C77A3A", colors: ["#F4C27A", "#B85E2A", "#2D1A12"], angle: 160, speed: 24, grain: 0.65, text: "light" } },
+  { id: "aurora", name: "极光", config: { kind: "animated", colors: ["#C7F24E", "#5AD1C8", "#7A6CF0", "#F2B24E"], angle: 110, speed: 16, text: "dark" } },
+  { id: "deepsea", name: "深海", config: { kind: "animated", colors: ["#0B2545", "#134074", "#1E6091", "#5FA8D3"], angle: 145, speed: 22, text: "light" } },
+  { id: "midnight", name: "午夜", config: { kind: "gradient", from: "#14161C", via: "#1F2330", to: "#3A2E4F", angle: 150, text: "light" } },
+  { id: "ink", name: "墨黑", config: { kind: "solid", from: "#17160F", text: "light" } },
+  { id: "lime", name: "荧光绿", config: { kind: "solid", from: "#C7F24E", text: "dark" } },
+];
+
+function BackgroundEditor({ settings, providersInUse, plugins, onChange }: {
+  settings: Settings;
+  providersInUse: string[];
+  plugins: PluginSummary[];
+  onChange: (patch: Partial<Settings>) => void;
+}) {
+  const [scope, setScope] = useState("__default");
+  const providerId = scope === "__default" ? undefined : scope;
+  const cfg = resolveCardBackground(settings, providerId);
+  const [urlText, setUrlText] = useState(cfg.imageUrl ?? "");
+  useEffect(() => { setUrlText(cfg.imageUrl ?? ""); }, [scope, cfg.imageUrl]);
+  const change = (next: Partial<CardBackgroundConfig>) => {
+    const merged: CardBackgroundConfig = { ...cfg, ...next };
+    if (scope === "__default") onChange({ cardBackground: merged });
+    else onChange({ cardBackgrounds: { ...(settings.cardBackgrounds ?? {}), [scope]: merged } });
+  };
+  const reset = () => {
+    if (scope === "__default") onChange({ cardBackground: { kind: "default" } });
+    else {
+      const copy = { ...(settings.cardBackgrounds ?? {}) };
+      delete copy[scope];
+      onChange({ cardBackgrounds: copy });
+    }
+  };
+  const pluginPresets = plugins.filter((p) => p.enabled && !p.error).flatMap((p) => p.cardBackgrounds.map((b) => ({ ...b, pluginName: p.name })));
+  const applyPreset = (preset: CardBackgroundConfig) => {
+    const next: CardBackgroundConfig = { ...preset, colors: preset.colors ? [...preset.colors] : undefined };
+    if (scope === "__default") onChange({ cardBackground: next });
+    else onChange({ cardBackgrounds: { ...(settings.cardBackgrounds ?? {}), [scope]: next } });
+  };
+  const isDefault = cfg.kind === "default";
+  const setColor = (index: number, value: string) => {
+    const colors = [...(cfg.colors ?? [])];
+    while (colors.length < 4) colors.push(["#F4F1EA", "#C7F24E", "#FF6B3D", "#17160F"][colors.length]);
+    colors[index] = value;
+    change({ colors });
+  };
+  return (
+    <div className="bg-editor">
+      <div className="bg-preview-row">
+        <CardBackgroundPreview config={cfg} />
+        <div className="bg-preview-side">
+          <Field label="应用范围">
+            <div className="select-wrap">
+              <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                <option value="__default">全局默认</option>
+                {providersInUse.map((id) => <option key={id} value={id}>仅 {getProvider(id)?.name ?? id}</option>)}
+              </select>
+              <ChevronRight size={14} style={{ transform: "rotate(90deg)" }} />
+            </div>
+          </Field>
+          <div className="bg-kind-pills">
+            {CARD_BG_KINDS.map((k) => (
+              <button key={k.value} type="button" className={`bg-kind-pill ${cfg.kind === k.value ? "is-active" : ""}`} onClick={() => change({ kind: k.value })}>{k.label}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-presets">
+        <span className="bg-preset-label">预设</span>
+        <div className="bg-preset-chips">
+          {CARD_BG_PRESETS.map((p) => (
+            <button key={p.id} type="button" className="bg-preset-chip" title={p.name} onClick={() => applyPreset(p.config)}>
+              <span className="bg-preset-swatch" style={p.config.kind === "solid" ? { background: p.config.from } : { background: `linear-gradient(135deg, ${(p.config.colors ?? [p.config.from, p.config.via, p.config.to]).filter(Boolean).join(", ")})` }} />
+              {p.name}
+            </button>
+          ))}
+          {pluginPresets.map((p) => (
+            <button key={`${p.pluginName}:${p.id}`} type="button" className="bg-preset-chip is-plugin" title={`来自插件 ${p.pluginName}`} onClick={() => applyPreset(p.config)}>
+              <span className="bg-preset-swatch" style={{ background: `linear-gradient(135deg, ${(p.config.colors ?? [p.config.from, p.config.via, p.config.to]).filter(Boolean).join(", ")})` }} />
+              {p.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!isDefault && (
+        <div className="bg-controls">
+          {cfg.kind === "solid" && (
+            <label className="bg-color-line"><span>纯色</span><input type="color" value={cfg.from ?? "#F4F1EA"} onChange={(e) => change({ from: e.target.value })} /></label>
+          )}
+          {(cfg.kind === "gradient" || cfg.kind === "animated" || cfg.kind === "sand") && (
+            <>
+              {cfg.kind === "sand" ? (
+                <div className="bg-color-line">
+                  <span>流沙配色</span>
+                  <div className="bg-colors">
+                    {[0, 1, 2, 3].map((i) => (
+                      <input key={i} type="color" value={(cfg.colors ?? [cfg.from ?? "#FBF0D6", cfg.via ?? "#F3D08A", cfg.to ?? "#E5A24B", "#FFF3D0"])[i] ?? "#F4F1EA"} onChange={(e) => setColor(i, e.target.value)} aria-label={`颜色 ${i + 1}`} />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-color-line">
+                  <span>{cfg.kind === "animated" ? "渐变色组" : "起止颜色"}</span>
+                  <div className="bg-colors">
+                    {cfg.kind === "animated" ? [0, 1, 2, 3].map((i) => (
+                      <input key={i} type="color" value={(cfg.colors ?? [cfg.from ?? "#F4F1EA", cfg.via ?? "#C7F24E", cfg.to ?? "#FF6B3D", "#7A6CF0"])[i] ?? "#F4F1EA"} onChange={(e) => setColor(i, e.target.value)} aria-label={`颜色 ${i + 1}`} />
+                    )) : (
+                      <>
+                        <input type="color" value={cfg.from ?? "#F4F1EA"} onChange={(e) => change({ from: e.target.value })} aria-label="开始颜色" />
+                        <input type="color" value={cfg.via ?? "#EFEAD9"} onChange={(e) => change({ via: e.target.value })} aria-label="中间颜色" />
+                        <input type="color" value={cfg.to ?? "#E3DDC8"} onChange={(e) => change({ to: e.target.value })} aria-label="结束颜色" />
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+              <label className="bg-range-line"><span>渐变角度 <em>{cfg.angle ?? 135}°</em></span><input type="range" min={0} max={360} step={1} value={cfg.angle ?? 135} onChange={(e) => change({ angle: Number(e.target.value) })} className="range" /></label>
+              {cfg.kind !== "gradient" && (
+                <label className="bg-range-line"><span>流动速度 <em>{(cfg.speed ?? 18) >= 60 ? "静止" : `${cfg.speed ?? 18}s`}</em></span><input type="range" min={2} max={60} step={1} value={cfg.speed ?? 18} onChange={(e) => change({ speed: Number(e.target.value) })} className="range" /></label>
+              )}
+              {cfg.kind === "sand" && (
+                <label className="bg-range-line"><span>流沙颗粒 <em>{Math.round((cfg.grain ?? 0.7) * 100)}%</em></span><input type="range" min={0} max={1} step={0.05} value={cfg.grain ?? 0.7} onChange={(e) => change({ grain: Number(e.target.value) })} className="range" /></label>
+              )}
+            </>
+          )}
+          {cfg.kind === "image" && (
+            <>
+              <Field label="图片地址"><input className="input" placeholder="https://… 或本机图片 URL" value={urlText} onChange={(e) => setUrlText(e.target.value)} onBlur={() => change({ imageUrl: urlText.trim() || undefined })} /></Field>
+              <label className="bg-range-line"><span>图片遮罩 <em>{Math.round((cfg.opacity ?? 0.8) * 100)}%</em></span><input type="range" min={0} max={1} step={0.05} value={cfg.opacity ?? 0.8} onChange={(e) => change({ opacity: Number(e.target.value) })} className="range" /></label>
+            </>
+          )}
+          <div className="bg-text-line">
+            <span>文字颜色</span>
+            <Segmented value={cfg.text ?? "auto"} onChange={(v) => change({ text: v as CardBackgroundConfig["text"] })} options={[{ value: "auto", label: "自动" }, { value: "dark", label: "深色" }, { value: "light", label: "浅色" }]} />
+          </div>
+        </div>
+      )}
+      <div className="bg-editor-foot">
+        <span>{(settings.cardBackgrounds && Object.keys(settings.cardBackgrounds).length > 0) ? `已为 ${Object.keys(settings.cardBackgrounds).length} 个服务商单独设置` : "当前卡片跟随全局默认背景"}</span>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={isDefault && !providerId} onClick={reset}><RotateCcw size={13} /> 恢复默认</button>
+      </div>
     </div>
   );
 }

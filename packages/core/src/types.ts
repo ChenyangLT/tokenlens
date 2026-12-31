@@ -113,6 +113,16 @@ export interface TokenPlanDailyPoint {
   cached?: number;
 }
 
+/** v3: 官网每日用量（DeepSeek 平台消费/Token、千问 Token Plan 遥测等） */
+export interface UsageDayPoint {
+  /** YYYY-MM-DD */
+  date: string;
+  cost?: number;
+  currency?: Currency;
+  tokens?: number;
+  requests?: number;
+}
+
 /** v2: Token Plan 支持模型目录条目 */
 export interface TokenPlanModel {
   id: string;
@@ -210,6 +220,8 @@ export interface UsageSnapshot {
   models?: ModelUsage[];
   /** v2: 千问 Token Plan 页面全部信息（套餐状态、每日用量、支持模型、加油包等） */
   tokenPlan?: TokenPlanDetail;
+  /** v3: 官网按天用量（花费节奏优先取这里，历史快照作兜底） */
+  dailyUsage?: UsageDayPoint[];
   notes?: string[];
   sourceLabel: string;
   confidence: "live" | "estimated" | "manual";
@@ -278,7 +290,6 @@ export interface Settings {
   hideAmounts: boolean;
   fxUSDCNY: number;
   fxUpdatedAt?: string;
-  notifications: { lowBalance: boolean; quota80: boolean; reset: boolean };
   autoLaunch: boolean;
   widgetOpacity: number;
   widgetAlwaysOnTop: boolean;
@@ -303,6 +314,174 @@ export interface Settings {
   radarAlerts: boolean;
   /** v2: 自动扫描本机提示 */
   autoScan: boolean;
+  /** v3: 桌面浮窗 */
+  notifications: { lowBalance: boolean; quota80: boolean; reset: boolean; systemStatus: boolean; update: boolean };
+  widgetEnabled: boolean;
+  widgetDisplayMode: WidgetDisplayMode;
+  widgetPosition?: WidgetPosition;
+  widgetTheme: WidgetTheme;
+  widgetAccent: WidgetAccent;
+  widgetRadius: number;
+  widgetFontScale: "sm" | "md" | "lg";
+  widgetShowHero: boolean;
+  widgetShowTokenPlan: boolean;
+  widgetShowStatus: boolean;
+  /** v3: 平台状态监控集合栏 */
+  statusMonitorEnabled: boolean;
+  statusIntervalMinutes: number;
+  statusAlerts: boolean;
+  /** v3: GitHub 更新检测 */
+  updateCheckEnabled: boolean;
+  updateCheckIntervalHours: number;
+  /** v3: 手机版卡片以小组件样式展示 */
+  mobileWidgetCards: boolean;
+  /** v3: 卡片背景（全局默认 + 按服务商覆盖） */
+  cardBackground: CardBackgroundConfig;
+  cardBackgrounds?: Record<string, CardBackgroundConfig>;
+}
+
+export type CardBackgroundKind = "default" | "solid" | "gradient" | "animated" | "sand" | "image";
+
+/** v3: 卡片背景自定义（纯色 / 渐变 / 动态渐变 / 流沙渐变 / 图片） */
+export interface CardBackgroundConfig {
+  kind: CardBackgroundKind;
+  from?: string;
+  via?: string;
+  to?: string;
+  colors?: string[];
+  angle?: number;
+  /** 动画速度倍率（秒） */
+  speed?: number;
+  /** 流沙颗粒强度 0-1 */
+  grain?: number;
+  imageUrl?: string;
+  /** 背景不透明度 0-1 */
+  opacity?: number;
+  /** 文字颜色；auto 按背景明暗自动选择 */
+  text?: "auto" | "light" | "dark";
+}
+
+export interface PluginCardBackground {
+  id: string;
+  name: string;
+  description?: string;
+  config: CardBackgroundConfig;
+}
+
+export type PluginStatusSourceKind = "statuspage" | "flashduty" | "custom";
+
+export interface PluginStatusSource {
+  id: string;
+  name: string;
+  providerId?: string;
+  url: string;
+  kind: PluginStatusSourceKind;
+  description?: string;
+}
+
+export interface PluginProviderContribution {
+  definition: ProviderDefinition;
+  /** 返回该账户的用量快照；host 负责传入 secret/meta/fetch */
+  refresh?: (input: {
+    secret?: string;
+    meta: Record<string, string>;
+    fetchImpl?: typeof fetch;
+    now: Date;
+    connection: ConnectionRecord;
+  }) => Promise<UsageSnapshot>;
+}
+
+export interface PluginSummary {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  homepage?: string;
+  source: "builtin" | "folder" | "imported";
+  enabled: boolean;
+  cardBackgrounds: PluginCardBackground[];
+  statusSources: PluginStatusSource[];
+  providers: ProviderDefinition[];
+  error?: string;
+}
+
+/** v3: 宿主加载完成的插件（后端运行时使用） */
+export interface LoadedPlugin {
+  manifest: PluginManifest;
+  source: "builtin" | "folder" | "imported";
+  enabled: boolean;
+  cardBackgrounds: PluginCardBackground[];
+  statusSources: PluginStatusSource[];
+  providers: PluginProviderContribution[];
+  error?: string;
+}
+
+/** v3: 插件 manifest（插件目录下的 plugin.json） */
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  homepage?: string;
+  /** 入口 JS（ESM，默认 main.js）；可选，纯声明插件可省略 */
+  main?: string;
+  /** 声明式卡片背景 */
+  cardBackgrounds?: PluginCardBackground[];
+  /** 声明式状态源 */
+  statusSources?: PluginStatusSource[];
+}
+
+export type WidgetDisplayMode = "floating" | "taskbar";
+export type WidgetTheme = "light" | "dark" | "glass" | "brand";
+export type WidgetAccent = "lime" | "orange" | "blue" | "violet" | "ink";
+
+export interface WidgetPosition {
+  /** Electron display.id；为空表示主屏 */
+  displayId?: string;
+  x: number;
+  y: number;
+  /** 保存时的显示器工作区，显示器变化时用于校验/兜底 */
+  workArea?: { x: number; y: number; width: number; height: number };
+}
+
+export type ServiceStatusLevel = "operational" | "degraded" | "outage" | "maintenance" | "unknown";
+
+export interface ServiceStatus {
+  id: string;
+  name: string;
+  /** 关联的服务商 id（可选） */
+  providerId?: string;
+  level: ServiceStatusLevel;
+  description: string;
+  updatedAt?: string;
+  url: string;
+  /** 当前活跃事件标题 */
+  incident?: string;
+}
+
+export interface StatusReport {
+  fetchedAt: string;
+  services: ServiceStatus[];
+}
+
+export interface UpdateAsset {
+  name: string;
+  url: string;
+  size?: number;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion?: string;
+  hasUpdate: boolean;
+  releaseUrl?: string;
+  publishedAt?: string;
+  notes?: string;
+  assets?: UpdateAsset[];
+  checkedAt: string;
+  error?: string;
 }
 
 /** v2: 单个重置事件（Codex 全球重置 / 赠送 credits 到账） */
@@ -342,6 +521,7 @@ export interface AppData {
   settings: Settings;
   demo?: boolean;
   radar?: RadarData;
+  statuses?: StatusReport;
 }
 
 export interface AppDataView {
@@ -352,6 +532,11 @@ export interface AppDataView {
   demo?: boolean;
   encryption?: "os" | "local" | "none";
   radar?: RadarData;
+  statuses?: StatusReport;
+  update?: UpdateInfo;
+  plugins?: PluginSummary[];
+  /** 插件动态注册的服务商定义（前端收到后注册到本地注册表） */
+  providers?: ProviderDefinition[];
 }
 
 export interface ConnectionInput {
@@ -435,6 +620,10 @@ export interface Backend {
   refreshFx?(): Promise<AppDataView>;
   /** v2: 刷新 Tibo / Codex 重置雷达 */
   refreshRadar?(): Promise<AppDataView>;
+  /** v3: 刷新各平台服务状态 */
+  refreshStatuses?(): Promise<AppDataView>;
+  /** v3: 检测 GitHub 更新 */
+  checkUpdate?(force?: boolean): Promise<UpdateInfo>;
   /** v2: 在应用内浏览器登录并自动读取登录信息（桌面端 / Android 原生） */
   webLogin?(providerId: string, opts?: { connectionId?: string; label?: string }): Promise<WebLoginResult>;
   onUpdate?(cb: (data: AppDataView) => void): () => void;
@@ -444,6 +633,11 @@ export interface Backend {
     togglePin(pinned: boolean): void;
     refresh(): void;
     setWidgetHeight?(height: number): void;
+    /** v3: 显示/隐藏浮窗（会同步保存设置） */
+    showWidget?(): void;
+    setWidgetEnabled?(enabled: boolean): void;
+    setWidgetDisplayMode?(mode: WidgetDisplayMode): void;
+    resetWidgetPosition?(): void;
     quit?(): void;
     minimize?(): void;
   };
@@ -461,6 +655,11 @@ export interface DailyPoint {
   balanceCny: number;
   apiSpendCny: number;
   byProvider: Record<string, number>;
+  /** v3: 官网每日 tokens 合计 */
+  tokens?: number;
+  tokenByProvider?: Record<string, number>;
+  /** 当天是否包含官网官方消费数据 */
+  official?: boolean;
 }
 
 export interface Insight {

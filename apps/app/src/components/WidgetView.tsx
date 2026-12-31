@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  allQuotas, computeOverview, effectiveSnapshot, formatMoney, formatNumber, relativeTime, toCny, toDisplay, worstQuota,
+  allQuotas, computeOverview, effectiveSnapshot, formatMoney, formatNumber, peakStatusFor, relativeTime, toCny, toDisplay, worstQuota,
 } from "@tokenlens/core";
 import {
-  ChevronRight, LayoutDashboard, Minus, Pin, Plus, RefreshCw, Sparkles, X,
+  ChevronRight, LayoutDashboard, Minus, Pin, Plus, RefreshCw, RotateCcw, Sparkles, X,
 } from "lucide-react";
 import { useApp } from "../store";
 import { isDesktop } from "../backend";
 import { Bar, ProviderMark, Spinner, useNow } from "./ui";
+import { CardSurface, resolveCardBackground } from "./CardBackground";
 
 function openDashboard(tab?: string) {
   const bridge = window.tokenlensDesktop;
@@ -16,6 +17,16 @@ function openDashboard(tab?: string) {
     return;
   }
   window.open(`./index.html${tab ? `#tab=${tab}` : ""}`, "_blank", "noopener");
+}
+
+function countdown(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "即将切换";
+  const totalMin = Math.ceil(ms / 60000);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h >= 24) return `${Math.floor(h / 24)}天${h % 24}小时`;
+  if (h > 0) return `${h}小时${m}分`;
+  return `${m}分钟`;
 }
 
 export default function WidgetView() {
@@ -43,6 +54,13 @@ export default function WidgetView() {
       return score(b) - score(a);
     });
   }, [data]);
+
+  const tokenPlanRows = useMemo(() => (data?.connections ?? []).filter((c) => c.enabled && c.snapshot?.tokenPlan).map((c) => ({ conn: c, plan: c.snapshot!.tokenPlan! })), [data]);
+  const statusServices = useMemo(() => [...(data?.statuses?.services ?? [])].sort((a, b) => {
+    const rank = { outage: 0, degraded: 1, maintenance: 2, unknown: 3, operational: 4 } as const;
+    return rank[a.level] - rank[b.level];
+  }), [data]);
+  const statusTrouble = statusServices.filter((s) => s.level === "outage" || s.level === "degraded" || s.level === "maintenance");
 
   const shownRows = data?.settings.widgetCompact ? rows.slice(0, 6) : rows.slice(0, 5);
 
@@ -87,6 +105,11 @@ export default function WidgetView() {
   const totalLabel = s.currency === "CNY" ? "¥" : "$";
   const totalDisplay = toDisplay(overview.totalBalanceCny, s.currency, s.fxUSDCNY);
   const totalText = hide ? "••••" : totalDisplay.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const theme = s.widgetTheme ?? "light";
+  const accent = s.widgetAccent ?? "lime";
+  const scale = s.widgetFontScale === "sm" ? 0.92 : s.widgetFontScale === "lg" ? 1.08 : 1;
+  const radius = Math.max(4, Math.min(32, s.widgetRadius ?? 18));
+  const showReset = isDesktop() && (s.widgetDisplayMode ?? "floating") === "floating" && Boolean(bridge?.windowControls.resetWidgetPosition);
 
   const togglePin = async () => {
     const next = !pinned;
@@ -96,9 +119,10 @@ export default function WidgetView() {
 
   return (
     <div className={`widget-root ${compact ? "is-compact" : ""}`} ref={rootRef}>
-      <div
-        className={`widget-card ${pulse ? "pulse" : ""}`}
-        style={{ ["--widget-alpha" as any]: alpha }}
+      <CardSurface
+        config={resolveCardBackground(s)}
+        className={`widget-card wt-${theme} wa-${accent} ${pulse ? "pulse" : ""}`}
+        style={{ ["--widget-alpha" as any]: alpha, ["--widget-radius" as any]: `${radius}px`, ["--widget-scale" as any]: scale }}
       >
         <div className="widget-head widget-drag">
           <div className="widget-brand">
@@ -110,6 +134,11 @@ export default function WidgetView() {
             <button className="wicon" title="刷新全部" aria-label="刷新全部" disabled={anyBusy} onClick={() => void refresh()}>
               <RefreshCw size={14} className={anyBusy ? "spin" : ""} />
             </button>
+            {showReset && (
+              <button className="wicon" title="还原浮窗位置" aria-label="还原浮窗位置" onClick={() => bridge?.windowControls.resetWidgetPosition?.()}>
+                <RotateCcw size={13} />
+              </button>
+            )}
             <button className={`wicon ${pinned ? "on" : ""}`} title={pinned ? "取消置顶" : "置顶浮窗"} aria-label="置顶" onClick={() => void togglePin()}>
               <Pin size={14} />
             </button>
@@ -124,7 +153,7 @@ export default function WidgetView() {
           </div>
         </div>
 
-        {!compact && (
+        {!compact && s.widgetShowHero !== false && (
           <div className="widget-hero">
             <div className="wh-label"><span className="live-dot" /> 全部 AI 可用余额 <span className="wh-count">{enabled.length} 个账户</span></div>
             <div className="wh-amount">
@@ -147,6 +176,33 @@ export default function WidgetView() {
           </div>
         )}
 
+        {s.widgetShowTokenPlan !== false && tokenPlanRows.length > 0 && (
+          <div className={`widget-tp ${compact ? "is-compact" : ""}`}>
+            {tokenPlanRows.slice(0, compact ? 1 : 2).map(({ conn, plan }) => {
+              const pct = plan.remainingPct ?? (plan.usedPct !== undefined ? 100 - plan.usedPct : 0);
+              return (
+                <button key={conn.id} className="widget-tp-item" onClick={() => openDashboard("quotas")} title={`${conn.label} Token Plan`}>
+                  <span className="wtp-main">
+                    <strong>{conn.label} <em>{plan.edition ?? "个人版"}{plan.specName ? ` · ${plan.specName}` : ""}</em></strong>
+                    <small>Token Plan · 剩 {plan.remainingDays ?? "—"} 天{plan.autoRenew ? " · 自动续费" : ""}</small>
+                  </span>
+                  <span className="wtp-num"><strong>{pct.toFixed(1)}%</strong>{!compact && <small>{hide ? "••••" : formatNumber(plan.remainingCredits ?? 0)}</small>}</span>
+                  <Bar pct={Math.max(0, Math.min(100, pct))} tone={pct <= 10 ? "danger" : pct <= 25 ? "orange" : "green"} height={compact ? 3 : 4} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {s.widgetShowStatus !== false && statusServices.length > 0 && (
+          <button className={`widget-status ${statusTrouble.length ? "has-trouble" : "is-ok"}`} onClick={() => openDashboard("overview")} title="查看全部平台状态">
+            <span className="ws-dot" />
+            <span className="ws-label">{statusTrouble.length ? `${statusTrouble.length} 个平台异常` : "平台运行正常"}</span>
+            {statusTrouble.slice(0, 3).map((sv) => <span key={sv.id} className={`ws-chip lv-${sv.level}`}>{sv.name}</span>)}
+            <ChevronRight size={12} />
+          </button>
+        )}
+
         <div className="widget-list">
           {shownRows.length === 0 && (
             <button className="widget-empty" onClick={() => openDashboard("accounts")}>
@@ -164,6 +220,8 @@ export default function WidgetView() {
             const pct = worst ? Math.max(0, Math.min(100, 100 - worst.usedPct)) : 100;
             const danger = worst && !worst.unlimited && worst.usedPct >= 85;
             const warn = worst && !worst.unlimited && worst.usedPct >= 70;
+            const peak = s.showPeak ? peakStatusFor(c.providerId, now.getTime(), c.meta?.region) : null;
+            const tp = snap?.tokenPlan;
             return (
               <button
                 key={c.id}
@@ -177,6 +235,7 @@ export default function WidgetView() {
                   {!compact && (
                     <small>
                       {c.lastError ? <em className="wr-err">同步失败</em>
+                        : tp ? <><span>{tp.edition ?? "个人版"}{tp.specName ? ` · ${tp.specName}` : ""} · 剩 {tp.remainingPct?.toFixed(1) ?? "—"}%</span></>
                         : quotas.length > 0 && worst
                           ? <span className={danger ? "wr-danger" : warn ? "wr-warn" : ""}>{worst.label} · 剩 {Math.round(pct)}%</span>
                           : snap?.plan?.name ?? snap?.sourceLabel ?? "暂无数据"}
@@ -184,6 +243,9 @@ export default function WidgetView() {
                   )}
                   {compact && quotas.length > 0 && worst && (
                     <span className="wr-mini"><Bar pct={pct} tone={danger ? "danger" : warn ? "orange" : "green"} height={3} /></span>
+                  )}
+                  {!compact && peak && (
+                    <small className={`wr-peak ${peak.inPeak ? "is-peak" : "is-off"}`}>{peak.inPeak ? "高峰" : "谷时"} · 距{peak.nextLabel} {countdown(peak.msToChange)}</small>
                   )}
                 </span>
                 <span className="wr-right">
@@ -225,7 +287,7 @@ export default function WidgetView() {
             <Minus size={12} />
           </button>
         )}
-      </div>
+      </CardSurface>
     </div>
   );
 }

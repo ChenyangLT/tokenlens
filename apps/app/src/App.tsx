@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  allQuotas, computeOverview, formatMoney, subscriptionList, worstQuota,
+  allQuotas, computeOverview, formatMoney, formatNumber, subscriptionList, worstQuota, type ConnectionView,
 } from "@tokenlens/core";
 import {
-  BellRing, ChevronRight, CreditCard, Gauge, LayoutGrid, ListChecks, Plus, RefreshCw, Settings2, Sparkles, Wallet,
+  ArrowUpCircle, ChevronRight, CreditCard, Gauge, LayoutDashboard, LayoutGrid, ListChecks, MonitorOff, Plus, RefreshCw, Settings2, Sparkles, Wallet,
 } from "lucide-react";
 import { useApp, type Tab } from "./store";
-import { isDesktop, openWidgetPreview } from "./backend";
+import { isDesktop, openExternal, openWidgetPreview } from "./backend";
 import Overview from "./pages/Overview";
 import Accounts from "./pages/Accounts";
 import Quotas from "./pages/Quotas";
@@ -17,7 +17,8 @@ import AddConnection from "./components/AddConnection";
 import ConnectionDetail from "./components/ConnectionDetail";
 import Onboarding from "./components/Onboarding";
 import { ConfirmDialog, ToastHost } from "./components/Dialogs";
-import { Spinner } from "./components/ui";
+import { Bar, Spinner } from "./components/ui";
+import { StatusStrip } from "./components/StatusStrip";
 
 const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = [
   { id: "overview", label: "总览", short: "总览", icon: <LayoutGrid size={19} /> },
@@ -43,6 +44,29 @@ export default function App() {
   } = useApp();
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [clock, setClock] = useState(() => new Date());
+  const bridge = window.tokenlensDesktop;
+  const [widgetOn, setWidgetOn] = useState<boolean>(() => bridge?.isWidgetVisible?.() ?? data?.settings.widgetEnabled ?? true);
+  const appVersion = bridge?.versions?.app ?? "0.3.0";
+
+  useEffect(() => {
+    if (!bridge) return;
+    setWidgetOn(bridge.isWidgetVisible?.() ?? data?.settings.widgetEnabled ?? true);
+    const off = bridge.onWidgetVisibility?.((v) => setWidgetOn(v));
+    return () => { off?.(); };
+  }, [bridge, data?.settings.widgetEnabled]);
+
+  const toggleWidget = async () => {
+    if (isDesktop() && bridge) {
+      const next = !widgetOn;
+      setWidgetOn(next);
+      if (bridge.windowControls.setWidgetEnabled) bridge.windowControls.setWidgetEnabled(next);
+      else if (next) bridge.windowControls.openWidget();
+      else bridge.windowControls.hideWidget();
+    } else {
+      openWidgetPreview();
+      setWidgetOn(true);
+    }
+  };
 
   useEffect(() => {
     const t = window.setInterval(() => setClock(new Date()), 60000);
@@ -99,7 +123,7 @@ export default function App() {
   }, [addOpen, closeDetail, confirmState, detailId, openAdd, setAddOpen, setConfirmState]);
 
   const stats = useMemo(() => {
-    if (!data) return { accountsBadge: 0, quotaBadge: 0, subsBadge: 0, overview: null as ReturnType<typeof computeOverview> | null, quotaTotal: 0 };
+    if (!data) return { accountsBadge: 0, quotaBadge: 0, subsBadge: 0, overview: null as ReturnType<typeof computeOverview> | null, quotaTotal: 0, tokenPlans: [] as { conn: ConnectionView; plan: NonNullable<NonNullable<ConnectionView["snapshot"]>["tokenPlan"]> }[] };
     const enabled = data.connections.filter((c) => c.enabled);
     const overview = computeOverview(data.connections, data.settings);
     const quotaList = enabled.flatMap((c) => allQuotas(c));
@@ -108,6 +132,7 @@ export default function App() {
       return q && !q.unlimited && q.usedPct >= 80;
     }).length;
     const subs = subscriptionList(data.connections, data.settings);
+    const tokenPlans = enabled.filter((c) => c.snapshot?.tokenPlan).map((c) => ({ conn: c, plan: c.snapshot!.tokenPlan! }));
     const soon = subs.filter((s) => {
       if (!s.renewAt) return false;
       const diff = new Date(s.renewAt).getTime() - clock.getTime();
@@ -119,6 +144,7 @@ export default function App() {
       subsBadge: soon,
       overview,
       quotaTotal: quotaList.length,
+      tokenPlans,
     };
   }, [data, clock]);
 
@@ -193,18 +219,36 @@ export default function App() {
         {stats.overview && (
           <div className="side-summary">
             <div className="ss-label"><span className="live-dot" /> {demo ? "演示总余额" : "全部账户余额"}</div>
-            <div className="ss-amount">{formatMoney(stats.overview.totalBalanceCny, data.settings.currency === "CNY" ? "CNY" : "CNY", { hide: data.settings.hideAmounts, compact: true })}</div>
+            <div className="ss-amount">{formatMoney(stats.overview.totalBalanceCny, data.settings.currency === "CNY" ? "CNY" : "USD", { hide: data.settings.hideAmounts, compact: true })}</div>
             <div className="ss-meta">
               <span>{stats.overview.activeCount} 个账户在线</span>
               <span>健康分 {stats.overview.health.score}</span>
+            </div>
+            <div className="ss-tokenplan">
+              <div className="ss-tp-head"><span>Token Plan</span><button className="link-btn" onClick={() => setTab("quotas")}>套餐额度</button></div>
+              {stats.tokenPlans.length > 0 ? stats.tokenPlans.slice(0, 2).map(({ conn, plan }) => {
+                const pct = plan.remainingPct ?? (plan.usedPct !== undefined ? 100 - plan.usedPct : 0);
+                const tone = pct <= 10 ? "danger" : pct <= 25 ? "orange" : "green";
+                return (
+                  <button key={conn.id} className="ss-tp-item" onClick={() => openDetail(conn.id)}>
+                    <div className="ss-tp-main">
+                      <div><strong>{plan.edition ?? "个人版"}{plan.specName ? ` · ${plan.specName}` : ""}</strong><small>{conn.label} · 剩余 {plan.remainingDays ?? "—"} 天{plan.autoRenew === undefined ? "" : plan.autoRenew ? " · 自动续费" : " · 手动续费"}</small></div>
+                      <div className="ss-tp-num"><strong>{data.settings.hideAmounts ? "••••" : formatNumber(plan.remainingCredits ?? 0)}</strong><span>{pct.toFixed(1)}%</span></div>
+                    </div>
+                    <Bar pct={Math.max(0, Math.min(100, pct))} tone={tone} height={5} />
+                  </button>
+                );
+              }) : (
+                <button className="ss-tp-empty" onClick={() => openAdd({ providerId: "qwen" })}>连接千问 Token Plan，和余额放在一起看 <ChevronRight size={13} /></button>
+              )}
             </div>
             <button className="ss-detail" onClick={() => setTab("overview")}>查看总览 <ChevronRight size={13} /></button>
           </div>
         )}
         <div className="side-actions">
           {isDesktop() && (
-            <button className="btn btn-ghost btn-block" onClick={() => openWidgetPreview()}>
-              <BellRing size={15} /> 显示桌面浮窗
+            <button className={`btn btn-block widget-toggle ${widgetOn ? "is-on" : "is-off"}`} onClick={() => void toggleWidget()} aria-pressed={widgetOn} title={widgetOn ? "关闭桌面浮窗" : "打开桌面浮窗"}>
+              {widgetOn ? <LayoutDashboard size={15} /> : <MonitorOff size={15} />} {widgetOn ? "隐藏桌面浮窗" : "显示桌面浮窗"}
             </button>
           )}
           <button className="btn btn-primary btn-block" onClick={() => openAdd()}><Plus size={16} /> 添加账户 <kbd className="btn-kbd">⌘K</kbd></button>
@@ -214,7 +258,7 @@ export default function App() {
             <span className="nav-ico"><Settings2 size={19} /></span><span className="nav-label">设置</span>
           </button>
           <div className="side-version">
-              <span>余量 v0.2.1</span>
+              <span>余量 v{appVersion}</span>
             <span>{data.settings.hideAmounts ? "金额已隐藏" : `${formatMoney(data.settings.fxUSDCNY, "CNY", { decimals: 2 })} / USD`}</span>
           </div>
         </nav>
@@ -234,6 +278,14 @@ export default function App() {
         <div className="top-progress" data-on={refreshing || fxRefreshing ? "1" : "0"}><span /></div>
 
         <main className="content" id="main-content">
+          {data.update?.hasUpdate && (
+            <div className="update-banner enter" role="status">
+              <ArrowUpCircle size={17} />
+              <div><strong>发现新版本 v{data.update.latestVersion}</strong><span>当前 v{data.update.currentVersion}，可前往 GitHub 查看更新说明并下载。</span></div>
+              <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>查看更新</button>
+            </div>
+          )}
+          <StatusStrip />
           {tab === "overview" && <Overview />}
           {tab === "accounts" && <Accounts />}
           {tab === "quotas" && <Quotas />}
@@ -241,7 +293,7 @@ export default function App() {
           {tab === "subs" && <Subscriptions />}
           {tab === "settings" && <SettingsPage />}
           <footer className="page-foot">
-          <span>余量 TokenLens · v0.2.1 · 本机存储，无云端账户</span>
+          <span>余量 TokenLens · v{appVersion} · 本机存储，无云端账户</span>
             <span className="page-foot-dots"><i /><i /><i /></span>
           </footer>
         </main>

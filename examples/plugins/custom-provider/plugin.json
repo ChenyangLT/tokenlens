@@ -1,0 +1,9 @@
+{
+  "id": "custom-provider",
+  "name": "自定义服务商示例（Echo）",
+  "version": "1.0.0",
+  "description": "演示通过插件注册自定义 AI 服务商 Provider example-echo，并用 GitHub Zen 公开接口返回演示快照",
+  "author": "TokenLens",
+  "homepage": "https://github.com/ChenyangLT/tokenlens",
+  "main": "main.js"
+}

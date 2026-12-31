@@ -13,4 +13,8 @@ export * from "./schedule";
 export * from "./radar";
 export * from "./aliyun";
 export * from "./discovery";
+export * from "./statuses";
+export * from "./updates";
+export * from "./plugins";
+export type { PluginContext, PluginRegistrar, PluginSource } from "./plugins";
 export type { CliResult, CliRunner } from "./providers/adapters";

@@ -2,16 +2,19 @@ import {
   app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, safeStorage, Notification,
   globalShortcut, screen, session, dialog,
 } from "electron";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, copyFileSync, readdirSync, statSync, cpSync, rmSync } from "node:fs";
 import { join, delimiter } from "node:path";
+import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
 import {
   createLocalBackend, getProvider, maskedSecret, computeOverview, systemAlerts,
-  discoverCredentials as discoverHostCredentials, peakSwitchesWithin,
+  discoverCredentials as discoverHostCredentials, peakSwitchesWithin, createPluginRegistrar,
+  loadedToSummary, statusLevelLabel,
 } from "@tokenlens/core";
 import type {
-  AppDataView, Backend, CliResult, CliRunner, ConnectionRecord, DiscoveredCredential, ProviderDefinition, Settings, StorageLike, WebLoginResult,
+  AppDataView, Backend, CliResult, CliRunner, ConnectionRecord, DiscoveredCredential, LoadedPlugin, PluginManifest,
+  ProviderDefinition, Settings, StorageLike, WebLoginResult, WidgetDisplayMode, WidgetPosition,
 } from "@tokenlens/core";
 
 const WIDGET_WIDTH = 380;
@@ -29,6 +32,20 @@ let radarTimer: NodeJS.Timeout | null = null;
 let currentRadarMinutes = -1;
 let widgetHeightTimer: NodeJS.Timeout | null = null;
 let dataDir = "";
+let statusTimer: NodeJS.Timeout | null = null;
+let updateTimer: NodeJS.Timeout | null = null;
+let currentStatusMinutes = -1;
+let currentUpdateHours = -1;
+let pluginReloading: Promise<AppDataView> | null = null;
+let lastWidgetMode: WidgetDisplayMode | "" = "";
+let widgetEnabledApplied: boolean | null = null;
+let applyingWidgetBounds = false;
+let widgetMoveTimer: NodeJS.Timeout | null = null;
+let lastSavedWidgetPos = "";
+const loadedPlugins: LoadedPlugin[] = [];
+const disabledPluginIds = new Set<string>();
+const previousStatusLevels = new Map<string, string>();
+let notifiedUpdateVersion = "";
 const notifiedAlerts = new Map<string, number>();
 const alertThrottleMs = 6 * 60 * 60 * 1000;
 
@@ -184,19 +201,239 @@ async function importDiscovered(items: DiscoveredCredential[]): Promise<AppDataV
 }
 
 
+/* ---------------- v3: 本地插件加载（plugins/<id>/plugin.json + main.js） ---------------- */
+const nativeImport = new Function("specifier", "return import(specifier);") as (specifier: string) => Promise<any>;
+
+function pluginsDir(): string {
+  const dir = join(dataDir, "plugins");
+  try { mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
+  return dir;
+}
+
+function pluginsStateFile(): string {
+  return join(dataDir, "plugins-state.json");
+}
+
+function loadDisabledPlugins(): void {
+  disabledPluginIds.clear();
+  try {
+    if (!existsSync(pluginsStateFile())) return;
+    const parsed = JSON.parse(readFileSync(pluginsStateFile(), "utf8"));
+    for (const id of Array.isArray(parsed?.disabled) ? parsed.disabled : []) {
+      if (typeof id === "string") disabledPluginIds.add(id);
+    }
+  } catch { /* ignore */ }
+}
+
+function saveDisabledPlugins(): void {
+  try {
+    writeFileSync(pluginsStateFile(), JSON.stringify({ disabled: [...disabledPluginIds] }, null, 2), "utf8");
+  } catch { /* ignore */ }
+}
+
+function normalizePluginManifest(raw: any, fallbackId: string): PluginManifest {
+  const id = typeof raw?.id === "string" && /^[a-z0-9][a-z0-9-]*$/.test(raw.id) ? raw.id : fallbackId;
+  return {
+    id,
+    name: typeof raw?.name === "string" && raw.name.trim() ? raw.name.trim() : id,
+    version: typeof raw?.version === "string" && raw.version.trim() ? raw.version.trim() : "0.0.0",
+    description: typeof raw?.description === "string" ? raw.description : undefined,
+    author: typeof raw?.author === "string" ? raw.author : undefined,
+    homepage: typeof raw?.homepage === "string" ? raw.homepage : undefined,
+    main: typeof raw?.main === "string" && raw.main.trim() ? raw.main.trim() : undefined,
+    cardBackgrounds: Array.isArray(raw?.cardBackgrounds) ? raw.cardBackgrounds : undefined,
+    statusSources: Array.isArray(raw?.statusSources) ? raw.statusSources : undefined,
+  };
+}
+
+async function loadPlugins(): Promise<LoadedPlugin[]> {
+  const root = pluginsDir();
+  let entries: string[] = [];
+  try { entries = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { /* ignore */ }
+  const result: LoadedPlugin[] = [];
+  for (const folder of entries) {
+    const dir = join(root, folder);
+    const manifestPath = join(dir, "plugin.json");
+    if (!existsSync(manifestPath)) continue;
+    const fallbackId = folder.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "plugin";
+    let manifest: PluginManifest;
+    try {
+      manifest = normalizePluginManifest(JSON.parse(readFileSync(manifestPath, "utf8")), fallbackId);
+    } catch (err: any) {
+      result.push({ manifest: normalizePluginManifest({}, fallbackId), source: "folder", enabled: false, cardBackgrounds: [], statusSources: [], providers: [], error: "plugin.json 解析失败：" + String(err?.message ?? err) });
+      continue;
+    }
+    const registrar = createPluginRegistrar(manifest);
+    let error: string | undefined;
+    const mainFile = manifest.main || (existsSync(join(dir, "main.js")) ? "main.js" : "");
+    if (mainFile) {
+      const mainPath = join(dir, mainFile);
+      if (!existsSync(mainPath)) {
+        error = `入口文件不存在：${mainFile}`;
+      } else {
+        try {
+          const mtime = statSync(mainPath).mtimeMs;
+          const mod = await nativeImport(pathToFileURL(mainPath).href + "?v=" + mtime);
+          const activate = typeof mod?.activate === "function" ? mod.activate : typeof mod?.default === "function" ? mod.default : typeof mod?.default?.activate === "function" ? mod.default.activate : null;
+          if (activate) await activate(registrar.context);
+          else error = "main.js 需要导出 activate(ctx) 函数或 default 函数";
+        } catch (err: any) {
+          error = "插件运行失败：" + String(err?.message ?? err);
+          try { console.error(`[plugin:${manifest.id}]`, err); } catch { /* ignore */ }
+        }
+      }
+    }
+    result.push({
+      manifest,
+      source: "folder",
+      enabled: !disabledPluginIds.has(manifest.id) && !error,
+      cardBackgrounds: registrar.cardBackgrounds,
+      statusSources: registrar.statusSources,
+      providers: registrar.providers,
+      error,
+    });
+  }
+  return result;
+}
+
+async function reloadPlugins(force = false): Promise<LoadedPlugin[]> {
+  const next = await loadPlugins();
+  loadedPlugins.splice(0, loadedPlugins.length, ...next);
+  if (force) {
+    try { (backend as any).load?.(); } catch { /* ignore */ }
+  }
+  return loadedPlugins;
+}
+
 /* ---------------- 设置联动 ---------------- */
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function widgetDisplay(settings: Settings): Electron.Display {
+  const id = settings.widgetPosition?.displayId;
+  const displays = screen.getAllDisplays();
+  if (id) {
+    const found = displays.find((d) => String(d.id) === String(id));
+    if (found) return found;
+  }
+  return screen.getPrimaryDisplay();
+}
+
+function computeWidgetPosition(settings: Settings, height: number): { x: number; y: number; display: Electron.Display } {
+  const display = widgetDisplay(settings);
+  const area = display.workArea;
+  const mode = settings.widgetDisplayMode ?? "floating";
+  if (mode === "taskbar") {
+    // 紧贴任务栏右侧通知区上方展开
+    const x = Math.round(area.x + area.width - WIDGET_WIDTH - 12);
+    const y = Math.round(area.y + area.height - height - 10);
+    return { x, y, display };
+  }
+  const saved = settings.widgetPosition;
+  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    const x = clamp(Math.round(saved.x), area.x - WIDGET_WIDTH + 80, area.x + area.width - 80);
+    const y = clamp(Math.round(saved.y), area.y, Math.max(area.y, area.y + area.height - Math.min(height, 120)));
+    return { x, y, display };
+  }
+  return {
+    x: Math.round(area.x + area.width - WIDGET_WIDTH - 20),
+    y: Math.round(area.y + 20),
+    display,
+  };
+}
+
+function positionWidget(win: BrowserWindow, settings: Settings, force = false): void {
+  if (win.isDestroyed()) return;
+  const mode = settings.widgetDisplayMode ?? "floating";
+  const bounds = win.getBounds();
+  if (!force && mode === "floating" && lastWidgetMode === "floating") return;
+  const target = computeWidgetPosition(settings, bounds.height);
+  applyingWidgetBounds = true;
+  try {
+    win.setMovable(mode === "floating");
+    win.setBounds({ x: target.x, y: target.y, width: WIDGET_WIDTH, height: bounds.height }, false);
+  } catch { /* ignore */ }
+  setTimeout(() => { applyingWidgetBounds = false; }, 80);
+}
+
+function emitWidgetVisibility(): void {
+  const visible = Boolean(widget && !widget.isDestroyed() && widget.isVisible());
+  for (const win of [dashboard, widget]) {
+    if (win && !win.isDestroyed()) win.webContents.send("tl:widgetVisibility", visible);
+  }
+}
+
+function setWidgetEnabled(enabled: boolean): void {
+  void backend.saveSettings({ widgetEnabled: enabled }).then((view) => {
+    if (enabled) {
+      if (!widget || widget.isDestroyed()) widget = createWidget();
+      positionWidget(widget, view.settings, true);
+      widget.showInactive();
+      emitWidgetVisibility();
+    } else if (widget && !widget.isDestroyed()) {
+      widget.hide();
+      emitWidgetVisibility();
+    }
+  }).catch(() => { /* ignore */ });
+}
+
+function saveWidgetPosition(): void {
+  if (applyingWidgetBounds || !widget || widget.isDestroyed()) return;
+  if ((settingsRef.widgetDisplayMode ?? "floating") !== "floating") return;
+  if (!widget.isVisible()) return;
+  const bounds = widget.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  const position: WidgetPosition = {
+    displayId: String(display.id),
+    x: bounds.x,
+    y: bounds.y,
+    workArea: { x: display.workArea.x, y: display.workArea.y, width: display.workArea.width, height: display.workArea.height },
+  };
+  const sig = position.displayId + ":" + position.x + ":" + position.y;
+  if (sig === lastSavedWidgetPos) return;
+  lastSavedWidgetPos = sig;
+  void backend.saveSettings({ widgetPosition: position }).catch(() => { /* ignore */ });
+}
+
+function resetWidgetPosition(): void {
+  lastSavedWidgetPos = "";
+  void backend.saveSettings({ widgetPosition: undefined }).then((view) => {
+    if (widget && !widget.isDestroyed()) {
+      positionWidget(widget, view.settings, true);
+      if (view.settings.widgetEnabled) widget.showInactive();
+    }
+  }).catch(() => { /* ignore */ });
+}
+
 function applyWindowSettings(settings: Settings): void {
+  const mode: WidgetDisplayMode = settings.widgetDisplayMode === "taskbar" ? "taskbar" : "floating";
   if (widget && !widget.isDestroyed()) {
     try { widget.setAlwaysOnTop(settings.widgetAlwaysOnTop, "floating"); } catch { /* ignore */ }
     try { widget.setOpacity(clamp(settings.widgetOpacity ?? 0.96, 0.45, 1)); } catch { /* ignore */ }
+    try { widget.setMovable(mode === "floating"); } catch { /* ignore */ }
+    if (mode !== lastWidgetMode) {
+      lastWidgetMode = mode;
+      positionWidget(widget, settings, true);
+    } else if (mode === "taskbar") {
+      // 任务栏模式始终贴住任务栏右上，主屏/任务栏高度变化时也自动贴合
+      const b = widget.getBounds();
+      const target = computeWidgetPosition(settings, b.height);
+      if (b.x !== target.x || b.y !== target.y) positionWidget(widget, settings, true);
+    }
+    if (widgetEnabledApplied !== settings.widgetEnabled) {
+      widgetEnabledApplied = settings.widgetEnabled;
+      if (settings.widgetEnabled) {
+        if (!widget.isVisible()) widget.showInactive();
+      } else if (widget.isVisible()) {
+        widget.hide();
+      }
+      emitWidgetVisibility();
+    }
   }
   if (app.isPackaged) {
     try {
-      app.setLoginItemSettings({ openAtLogin: Boolean(settings.autoLaunch), openAsHidden: true, path: process.execPath, args: [] });
+      app.setLoginItemSettings({ openAtLogin: Boolean(settings.autoLaunch), openAsHidden: true, path: process.execPath, args: ["--hidden"] });
     } catch { /* ignore */ }
   }
   if (settings.refreshMinutes !== currentRefreshMinutes) {
@@ -214,12 +451,36 @@ function applyWindowSettings(settings: Settings): void {
       radarTimer = setInterval(() => { void backend.refreshRadar?.().catch(() => { /* ignore */ }); }, currentRadarMinutes * 60_000);
     }
   }
+  const statusMinutes = settings.statusMonitorEnabled === false ? -1 : Math.max(5, Number(settings.statusIntervalMinutes) || 15);
+  if (statusMinutes !== currentStatusMinutes) {
+    currentStatusMinutes = statusMinutes;
+    if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
+    if (statusMinutes > 0) {
+      statusTimer = setInterval(() => { void backend.refreshStatuses?.().catch(() => { /* ignore */ }); }, statusMinutes * 60_000);
+    }
+  }
+  const updateHours = settings.updateCheckEnabled === false ? -1 : Math.max(1, Number(settings.updateCheckIntervalHours) || 12);
+  if (updateHours !== currentUpdateHours) {
+    currentUpdateHours = updateHours;
+    if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
+    if (updateHours > 0) {
+      updateTimer = setInterval(() => { void backend.checkUpdate?.(true).catch(() => { /* ignore */ }); }, updateHours * 3600_000);
+    }
+  }
   rebuildTrayMenu();
 }
 
 function checkNotifications(view: AppDataView): void {
   if (view.demo || !view.settings.notifications) return;
   try {
+    const appName = "余量 TokenLens";
+    const notify = (title: string, body: string, onClick?: () => void) => {
+      try {
+        const n = new Notification({ title: appName + " · " + title, body, icon: iconPath("icon.png") });
+        if (onClick) n.on("click", onClick);
+        n.show();
+      } catch { /* ignore */ }
+    };
     const conns = view.connections as unknown as ConnectionRecord[];
     const alerts = systemAlerts(conns, view.settings);
     for (const a of alerts) {
@@ -231,7 +492,7 @@ function checkNotifications(view: AppDataView): void {
       const last = notifiedAlerts.get(a.id) ?? 0;
       if (Date.now() - last > alertThrottleMs) {
         notifiedAlerts.set(a.id, Date.now());
-        new Notification({ title: a.title, body: a.body }).show();
+        notify(a.title, a.body, () => showDashboard());
       }
     }
     const radar = view.radar;
@@ -240,10 +501,7 @@ function checkNotifications(view: AppDataView): void {
       const key = "announce:" + ann.at + ":" + ann.kind;
       if (ann.strong && Date.now() - (notifiedAlerts.get(key) ?? 0) > alertThrottleMs) {
         notifiedAlerts.set(key, Date.now());
-        new Notification({
-          title: "Tibo 重置雷达 · 强信号",
-          body: ann.kind === "global" ? "Tibo 已宣布 Codex 全球额度重置，打开余量查看详情。" : "Tibo 提到赠送额度 / credits，打开余量查看详情。",
-        }).show();
+        notify("Tibo 重置雷达 · 强信号", ann.kind === "global" ? "Tibo 已宣布 Codex 全球额度重置，打开余量查看详情。" : "Tibo 提到赠送额度 / credits，打开余量查看详情。", () => showDashboard());
       }
     }
     if (radar && !radar.error) {
@@ -253,7 +511,7 @@ function checkNotifications(view: AppDataView): void {
       if (enabled && events.length && Date.now() - (notifiedAlerts.get(key) ?? 0) > alertThrottleMs) {
         notifiedAlerts.set(key, Date.now());
         const next = events[0];
-        new Notification({ title: "Tibo 重置雷达", body: (next.kind === "global" ? "Codex 全球额度重置" : "赠送额度到账") + "预计 " + new Date(next.at).toLocaleString() + "，可提前安排使用。" }).show();
+        notify("Tibo 重置雷达", (next.kind === "global" ? "Codex 全球额度重置" : "赠送额度到账") + "预计 " + new Date(next.at).toLocaleString() + "，可提前安排使用。", () => showDashboard());
       }
     }
     const nowMs = Date.now();
@@ -267,8 +525,26 @@ function checkNotifications(view: AppDataView): void {
         if (notifiedAlerts.has(id)) continue;
         notifiedAlerts.set(id, nowMs);
         const mins = Math.max(1, Math.round((sw.at - nowMs) / 60000));
-        new Notification({ title: "峰谷切换提醒", body: sw.name + "将在约 " + mins + " 分钟后进入" + (sw.toPeak ? "高峰" : "谷时") + "时段。" }).show();
+        notify("峰谷切换提醒", sw.name + "将在约 " + mins + " 分钟后进入" + (sw.toPeak ? "高峰" : "谷时") + "时段。", () => showDashboard());
       }
+    }
+    // 服务状态异常提醒：只在状态从正常/未知变为降级/故障/维护时提醒一次
+    if (view.settings.statusAlerts !== false && view.settings.notifications.systemStatus !== false && view.statuses?.services?.length) {
+      const firstRun = previousStatusLevels.size === 0;
+      for (const svc of view.statuses.services) {
+        const prev = previousStatusLevels.get(svc.id);
+        previousStatusLevels.set(svc.id, svc.level);
+        if (firstRun || !prev || prev === svc.level) continue;
+        if (svc.level === "degraded" || svc.level === "outage" || svc.level === "maintenance") {
+          notify("服务状态提醒", svc.name + " 当前" + statusLevelLabel(svc.level) + (svc.incident ? "：" + svc.incident : svc.description ? "：" + svc.description : ""), () => { if (svc.url) void shell.openExternal(svc.url); });
+        }
+      }
+    }
+    // 新版本提醒
+    const update = view.update;
+    if (update?.hasUpdate && update.latestVersion && view.settings.updateCheckEnabled !== false && view.settings.notifications.update !== false && notifiedUpdateVersion !== update.latestVersion) {
+      notifiedUpdateVersion = update.latestVersion;
+      notify("发现新版本 v" + update.latestVersion, "当前版本 v" + update.currentVersion + "，点击打开下载页面。", () => { if (update.releaseUrl) void shell.openExternal(update.releaseUrl); });
     }
   } catch { /* 通知失败不影响主流程 */ }
 }
@@ -344,13 +620,15 @@ function createDashboard(): BrowserWindow {
 }
 
 function createWidget(): BrowserWindow {
-  const area = screen.getPrimaryDisplay().workArea;
   const height = 420;
+  const target = computeWidgetPosition(settingsRef, height);
+  widgetEnabledApplied = null;
+  lastWidgetMode = "";
   const win = new BrowserWindow({
     width: WIDGET_WIDTH,
     height,
-    x: Math.round(area.x + area.width - WIDGET_WIDTH - 24),
-    y: Math.round(area.y + 28),
+    x: target.x,
+    y: target.y,
     frame: false,
     transparent: true,
     backgroundColor: "#00000000",
@@ -372,16 +650,29 @@ function createWidget(): BrowserWindow {
     if (settingsRef) {
       try { win.setAlwaysOnTop(settingsRef.widgetAlwaysOnTop, "floating"); } catch { /* ignore */ }
       try { win.setOpacity(clamp(settingsRef.widgetOpacity ?? 0.96, 0.45, 1)); } catch { /* ignore */ }
+      positionWidget(win, settingsRef, true);
+      if (settingsRef.widgetEnabled) win.showInactive();
+      emitWidgetVisibility();
     }
-    win.showInactive();
   });
+  win.on("moved", () => {
+    if (widgetMoveTimer) clearTimeout(widgetMoveTimer);
+    widgetMoveTimer = setTimeout(() => { saveWidgetPosition(); }, 260);
+  });
+  win.on("show", () => emitWidgetVisibility());
+  win.on("hide", () => emitWidgetVisibility());
   win.on("close", (e) => {
     if (!isQuitting) {
       e.preventDefault();
       win.hide();
     }
   });
-  win.on("closed", () => { widget = null; });
+  win.on("closed", () => {
+    widget = null;
+    widgetEnabledApplied = null;
+    lastWidgetMode = "";
+    emitWidgetVisibility();
+  });
   return win;
 }
 
@@ -393,15 +684,8 @@ function showDashboard(): void {
 }
 
 function toggleWidget(): void {
-  if (!widget || widget.isDestroyed()) widget = createWidget();
-  if (widget.isVisible()) widget.hide();
-  else {
-    if (settingsRef) {
-      try { widget.setAlwaysOnTop(settingsRef.widgetAlwaysOnTop, "floating"); } catch { /* ignore */ }
-      try { widget.setOpacity(clamp(settingsRef.widgetOpacity ?? 0.96, 0.45, 1)); } catch { /* ignore */ }
-    }
-    widget.showInactive();
-  }
+  const visible = Boolean(widget && !widget.isDestroyed() && widget.isVisible());
+  setWidgetEnabled(!visible);
 }
 
 function applyWidgetHeight(h: number): void {
@@ -411,7 +695,13 @@ function applyWidgetHeight(h: number): void {
   const maxH = Math.max(120, area.height - 40);
   const height = clamp(Math.ceil(h), 84, Math.min(maxH, 1400));
   if (bounds.height === height) return;
-  widget.setBounds({ x: bounds.x, y: bounds.y, width: WIDGET_WIDTH, height }, false);
+  let y = bounds.y;
+  if ((settingsRef.widgetDisplayMode ?? "floating") === "taskbar") {
+    y = Math.round(area.y + area.height - height - 10);
+  }
+  applyingWidgetBounds = true;
+  widget.setBounds({ x: bounds.x, y, width: WIDGET_WIDTH, height }, false);
+  setTimeout(() => { applyingWidgetBounds = false; }, 80);
 }
 
 function rebuildTrayMenu(): void {
@@ -454,6 +744,7 @@ function quitAll(): void {
 const INVOKE_METHODS = new Set([
   "load", "addConnection", "updateConnection", "removeConnection", "refresh", "saveSettings",
   "importDemo", "clearAll", "exportVault", "importVault", "copilotStart", "copilotPoll", "refreshFx", "refreshRadar",
+  "refreshStatuses", "checkUpdate",
 ]);
 
 /* ---------------- 内置浏览器登录（读取登录 Cookie） ---------------- */
@@ -576,7 +867,18 @@ function openWebLoginWindow(providerId: string, opts: { connectionId?: string; l
           } catch { /* ignore */ }
           return;
         }
-        const cookie = Object.entries(jar).map(([k, v]) => k + "=" + v).join("; ");
+        let cookie = Object.entries(jar).map(([k, v]) => k + "=" + v).join("; ");
+        if (provider.id === "deepseek") {
+          try {
+            const localToken = await loginWin.webContents.executeJavaScript(
+              "(() => { try { for (const k of ['userToken','ds_user_token','access_token']) { let v = localStorage.getItem(k); if (!v) continue; try { const p = JSON.parse(v); if (p && typeof p === 'object') v = p.value || p.token || p.access_token || v; } catch {} if (typeof v === 'string' && v.length > 8) return v; } } catch {} return ''; })()",
+              true,
+            );
+            if (typeof localToken === "string" && localToken.length > 8 && !jar.userToken) {
+              cookie += "; userToken=" + localToken;
+            }
+          } catch { /* localStorage 读取失败时仅用 Cookie */ }
+        }
         const result = await saveWebLoginCredential(provider, cookie, opts);
         if (!settled) { settled = true; resolve(result); }
         if (!loginWin.isDestroyed()) loginWin.destroy();
@@ -616,6 +918,48 @@ function registerIpc(): void {
     if (method === "importDiscovered") {
       return importDiscovered((list[0] as DiscoveredCredential[]) ?? []);
     }
+    if (method === "reloadPlugins") {
+      await reloadPlugins(true);
+      const view = await backend.load();
+      handleView(view);
+      return view;
+    }
+    if (method === "setPluginEnabled") {
+      const id = String(list[0] ?? "");
+      const enabled = Boolean(list[1]);
+      if (enabled) disabledPluginIds.delete(id); else disabledPluginIds.add(id);
+      saveDisabledPlugins();
+      for (const p of loadedPlugins) {
+        if (p.manifest.id === id) p.enabled = enabled && !p.error && !disabledPluginIds.has(id);
+      }
+      const view = await backend.load();
+      handleView(view);
+      return view;
+    }
+    if (method === "openPluginsFolder") {
+      const dir = pluginsDir();
+      mkdirSync(dir, { recursive: true });
+      await shell.openPath(dir);
+      return dir;
+    }
+    if (method === "getPluginsDir") return pluginsDir();
+    if (method === "installPluginFolder") {
+      const res = await dialog.showOpenDialog({ title: "选择插件文件夹", properties: ["openDirectory"] });
+      if (res.canceled || !res.filePaths[0]) return backend.load();
+      const src = res.filePaths[0];
+      const name = src.split(/[\\/]/).filter(Boolean).pop() || "plugin";
+      const dest = join(pluginsDir(), name);
+      if (existsSync(dest)) {
+        const confirm = await dialog.showMessageBox({ type: "question", title: "覆盖已存在的插件？", message: `插件目录 ${name} 已存在，是否覆盖？`, buttons: ["覆盖", "取消"], defaultId: 1, cancelId: 1 });
+        if (confirm.response !== 0) return backend.load();
+        try { rmSync(dest, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+      cpSync(src, dest, { recursive: true });
+      await reloadPlugins(true);
+      const view = await backend.load();
+      handleView(view);
+      return view;
+    }
     if (!INVOKE_METHODS.has(method)) throw new Error("Unknown method: " + method);
     const fn = (backend as unknown as Record<string, (...a: unknown[]) => unknown>)[method];
     if (typeof fn !== "function") throw new Error("Unsupported method: " + method);
@@ -629,15 +973,18 @@ function registerIpc(): void {
   });
 
   ipcMain.on("tl:openDashboard", () => showDashboard());
-  ipcMain.on("tl:openWidget", () => {
-    if (!widget || widget.isDestroyed()) widget = createWidget();
-    widget.showInactive();
+  ipcMain.on("tl:openWidget", () => setWidgetEnabled(true));
+  ipcMain.on("tl:hideWidget", () => setWidgetEnabled(false));
+  ipcMain.on("tl:setWidgetEnabled", (_e, enabled: boolean) => setWidgetEnabled(Boolean(enabled)));
+  ipcMain.on("tl:resetWidgetPosition", () => resetWidgetPosition());
+  ipcMain.on("tl:widgetVisibilitySync", (event) => {
+    event.returnValue = Boolean(widget && !widget.isDestroyed() && widget.isVisible());
   });
-  ipcMain.on("tl:hideWidget", () => { if (widget && !widget.isDestroyed()) widget.hide(); });
   ipcMain.on("tl:togglePin", (_e, pinned: boolean) => {
     if (widget && !widget.isDestroyed()) {
       try { widget.setAlwaysOnTop(Boolean(pinned), "floating"); } catch { /* ignore */ }
     }
+    void backend.saveSettings({ widgetAlwaysOnTop: Boolean(pinned) }).catch(() => { /* ignore */ });
   });
   ipcMain.on("tl:widgetHeight", (_e, height: number) => {
     if (!Number.isFinite(Number(height))) return;
@@ -660,7 +1007,8 @@ async function initBackend(): Promise<void> {
     try { return safeStorage.isEncryptionAvailable(); } catch { return false; }
   })();
   const file = join(dataDir, "vault.json");
-  backend = createLocalBackend({ storage: makeFileStorage(file), key: "tokenlens.vault", execCli });
+  loadDisabledPlugins();
+  backend = createLocalBackend({ storage: makeFileStorage(file), key: "tokenlens.vault", execCli, plugins: loadedPlugins, version: app.getVersion() });
   backend.kind = "desktop";
   backend.discover = async () => discoverAll(await backend.load());
   backend.importDiscovered = importDiscovered;
@@ -669,6 +1017,7 @@ async function initBackend(): Promise<void> {
     platform: process.platform,
     encryption: osEncryption ? "os" : "local",
   };
+  await reloadPlugins(false);
   const view = await backend.load();
   settingsRef = view.settings;
   backend.onUpdate?.((v) => handleView(v));
@@ -692,17 +1041,33 @@ if (!gotLock) {
   app.on("will-quit", () => {
     if (refreshTimer) clearInterval(refreshTimer);
     if (radarTimer) clearInterval(radarTimer);
+    if (statusTimer) clearInterval(statusTimer);
+    if (updateTimer) clearInterval(updateTimer);
+    if (widgetHeightTimer) clearTimeout(widgetHeightTimer);
+    if (widgetMoveTimer) clearTimeout(widgetMoveTimer);
     globalShortcut.unregisterAll();
   });
 
   app.whenReady().then(async () => {
+    if (process.platform === "win32") {
+      try { app.setAppUserModelId(app.isPackaged ? "com.tokenlens.desktop" : process.execPath); } catch { /* ignore */ }
+    }
     Menu.setApplicationMenu(null);
     await initBackend();
     registerIpc();
     createTray();
-    dashboard = createDashboard();
-    widget = createWidget();
+    const launchedHidden = process.argv.includes("--hidden");
+    if (!launchedHidden) dashboard = createDashboard();
+    if (settingsRef.widgetEnabled !== false) {
+      widget = createWidget();
+    }
     applyWindowSettings(settingsRef);
+    if (settingsRef.statusMonitorEnabled !== false) {
+      void backend.refreshStatuses?.().catch(() => { /* ignore */ });
+    }
+    if (settingsRef.updateCheckEnabled !== false) {
+      void backend.checkUpdate?.(false).catch(() => { /* ignore */ });
+    }
     if (settingsRef.radarEnabled) {
       void backend.refreshRadar?.().catch(() => { /* ignore */ });
     }

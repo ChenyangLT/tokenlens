@@ -6,6 +6,7 @@ import {
   MoonStar, MoreHorizontal, Orbit, PiggyBank, Plus, Radar, Route, Search, Ship, Sparkles, TerminalSquare, Wallet, Waves, X, X as XIcon,
 } from "lucide-react";
 import { getProvider, moneySymbol, type QuotaWindow, type UsageSnapshot } from "@tokenlens/core";
+import { hasProviderIcon, ProviderIcon } from "./ProviderIcon";
 
 /* ---------------- Provider marks ---------------- */
 
@@ -27,18 +28,26 @@ function MousePointerAlias({ size = 18, strokeWidth = 2.2 }: { size?: number; st
 
 export function ProviderMark({ providerId, size = 42, rounded = 13, muted = false }: { providerId: string; size?: number; rounded?: number; muted?: boolean }) {
   const p = getProvider(providerId);
+  const official = hasProviderIcon(providerId);
   const Comp = MARK_ICONS[providerId] ?? Sparkles;
   const light = isLightColor(p.color);
   return (
     <span
       className="provider-mark"
       style={{
-        width: size, height: size, borderRadius: rounded, background: muted ? "var(--surface-2)" : p.color,
-        color: muted ? "var(--muted)" : light ? "#17160f" : "#fff", flexShrink: 0,
+        width: size, height: size, borderRadius: rounded,
+        background: official ? (muted ? "var(--surface-2)" : "#fff") : muted ? "var(--surface-2)" : p.color,
+        color: muted ? "var(--muted)" : official ? p.color : light ? "#17160f" : "#fff",
+        boxShadow: official && !muted ? "inset 0 0 0 1px rgba(23,22,15,.10)" : undefined,
+        flexShrink: 0,
       }}
       aria-hidden="true"
     >
-      <Comp size={Math.round(size * 0.48)} strokeWidth={2.4} />
+      {official ? (
+        <ProviderIcon providerId={providerId} size={Math.round(size * 0.64)} className="provider-icon-svg" />
+      ) : (
+        <Comp size={Math.round(size * 0.48)} strokeWidth={2.4} />
+      )}
     </span>
   );
 }

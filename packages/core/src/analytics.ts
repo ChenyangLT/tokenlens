@@ -235,6 +235,33 @@ export function providerBreakdown(connections: ConnectionRecord[], settings: Set
 export function buildSeries(connections: ConnectionRecord[], history: HistoryPoint[], settings: Settings, days = 30, now: Date = new Date()): DailyPoint[] {
   const fx = settings.fxUSDCNY;
   const manualByProvider = new Map<string, boolean>();
+  // v3: 官网按天用量优先（DeepSeek 平台消费金额 / 千问 Token Plan Tokens）
+  const officialCost = new Map<string, Map<string, number>>();
+  const officialTokens = new Map<string, Map<string, number>>();
+  for (const c of connections) {
+    if (!c.enabled || !c.snapshot) continue;
+    for (const point of c.snapshot.dailyUsage ?? []) {
+      if (!point?.date) continue;
+      if (point.cost !== undefined) {
+        const cur = c.snapshot.spend?.currency ?? point.currency ?? "CNY";
+        const costCny = convert(point.cost, cur, "CNY", fx);
+        const m = officialCost.get(c.providerId) ?? new Map<string, number>();
+        m.set(point.date, (m.get(point.date) ?? 0) + costCny);
+        officialCost.set(c.providerId, m);
+      }
+      if (point.tokens !== undefined) {
+        const m = officialTokens.get(c.providerId) ?? new Map<string, number>();
+        m.set(point.date, (m.get(point.date) ?? 0) + point.tokens);
+        officialTokens.set(c.providerId, m);
+      }
+    }
+    for (const point of c.snapshot.tokenPlan?.dailyUsage ?? []) {
+      if (!point?.date || point.total === undefined) continue;
+      const m = officialTokens.get(c.providerId) ?? new Map<string, number>();
+      m.set(point.date, (m.get(point.date) ?? 0) + point.total);
+      officialTokens.set(c.providerId, m);
+    }
+  }
   const series: DailyPoint[] = [];
   for (let i = days - 1; i >= 0; i -= 1) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 12);
@@ -243,10 +270,28 @@ export function buildSeries(connections: ConnectionRecord[], history: HistoryPoi
     let balanceCny = 0;
     let apiSpendCny = 0;
     const byProvider: Record<string, number> = {};
+    const tokenByProvider: Record<string, number> = {};
+    let tokens = 0;
+    const officialProvidersToday = new Set<string>();
+    for (const [providerId, m] of officialCost) {
+      const cost = m.get(key);
+      if (cost !== undefined) {
+        apiSpendCny += cost;
+        byProvider[providerId] = (byProvider[providerId] ?? 0) + cost;
+        officialProvidersToday.add(providerId);
+      }
+    }
+    for (const [providerId, m] of officialTokens) {
+      const t = m.get(key);
+      if (t !== undefined && t > 0) {
+        tokens += t;
+        tokenByProvider[providerId] = (tokenByProvider[providerId] ?? 0) + t;
+      }
+    }
     const latestByConn = new Map<string, HistoryPoint>();
     for (const p of dayPoints) {
       latestByConn.set(p.connectionId, p);
-      if (p.todaySpend) {
+      if (p.todaySpend && !officialProvidersToday.has(p.providerId)) {
         const spend = convert(p.todaySpend.amount, p.todaySpend.currency, "CNY", fx);
         byProvider[p.providerId] = (byProvider[p.providerId] ?? 0) + spend;
         let manual = manualByProvider.get(p.providerId);
@@ -285,6 +330,9 @@ export function buildSeries(connections: ConnectionRecord[], history: HistoryPoi
       balanceCny,
       apiSpendCny,
       byProvider,
+      tokens,
+      tokenByProvider,
+      official: officialProvidersToday.size > 0,
     });
   }
   return series;
