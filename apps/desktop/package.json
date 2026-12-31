@@ -1,0 +1,76 @@
+{
+  "name": "@tokenlens/desktop",
+  "version": "0.2.1",
+  "private": true,
+  "description": "TokenLens - AI quota, balance and subscription dashboard",
+  "author": "TokenLens",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsup src/main.ts src/preload.ts --format cjs --out-dir dist --clean --external electron --platform node --target node20 && node scripts/copy-web.mjs",
+    "dev": "node scripts/dev.mjs",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit",
+    "pack": "pnpm build && electron-builder --win --x64",
+    "pack:dir": "pnpm build && electron-builder --win --x64 --dir"
+  },
+  "dependencies": {
+    "@tokenlens/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.0"
+  },
+  "build": {
+    "appId": "com.tokenlens.desktop",
+    "productName": "TokenLens",
+    "copyright": "Copyright © 2026 TokenLens",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraMetadata": {
+      "main": "dist/main.js"
+    },
+    "win": {
+      "icon": "resources/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "TokenLens-Setup-${version}-${arch}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "余量 TokenLens",
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "language": "2052"
+    },
+    "portable": {
+      "artifactName": "TokenLens-Portable-${version}-${arch}.${ext}"
+    }
+  }
+}

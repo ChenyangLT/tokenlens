@@ -1,0 +1,268 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildDemoData, buildSeries, computeOverview, countdown, convert, createLocalBackend,
+  displayAmountCny, formatMoney, formatNumber, formatPct, getProvider, maskedSecret,
+  PROVIDERS, relativeTime, subscriptionList, systemAlerts, defaultSettings,
+  evaluatePeak, peakStatusFor, PEAK_RULES, refreshConnection,
+} from "../src/index";
+import type { StorageLike } from "../src/index";
+
+const NOW = new Date(2026, 11, 31, 18, 0, 0);
+
+function memoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => { map.set(key, value); },
+    removeItem: (key) => { map.delete(key); },
+  };
+}
+
+describe("providers", () => {
+  it("ships a rich, duplicate-free provider catalog", () => {
+    expect(PROVIDERS.length).toBeGreaterThanOrEqual(21);
+    const ids = PROVIDERS.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const p of PROVIDERS) {
+      expect(p.name.length).toBeGreaterThan(0);
+      expect(p.methods.length).toBeGreaterThan(0);
+    }
+    expect(getProvider("codex").fields?.some((f) => f.key === "accountId")).toBe(true);
+    expect(getProvider("claude-code").methods).not.toContain("manual");
+  });
+});
+
+describe("format", () => {
+  it("converts currencies and formats values for display", () => {
+    expect(convert(2, "USD", "CNY", 7.2)).toBeCloseTo(14.4);
+    expect(formatMoney(256.34, "CNY", { decimals: 2 })).toBe("¥256.34");
+    expect(formatMoney(123456789, "CNY", { compact: true })).toBe("¥1.23亿");
+    expect(formatMoney(12345, "CNY", { compact: true })).toBe("¥1.2万");
+    expect(formatMoney(10, "USD", { hide: true })).toBe("••••");
+    expect(formatPct(49.4)).toBe("49%");
+    expect(formatNumber(15000)).toBe("1.5万");
+    expect(displayAmountCny(72, { ...defaultSettings(), currency: "USD", fxUSDCNY: 7.2 })).toBe("$10.00");
+    expect(relativeTime(new Date(NOW.getTime() - 2 * 3600 * 1000).toISOString(), NOW)).toBe("2 小时前");
+    expect(countdown(new Date(NOW.getTime() + 90 * 60 * 1000).toISOString(), NOW)).toBe("1 小时 30 分后");
+  });
+});
+
+describe("demo data + analytics", () => {
+  it("builds a coherent demo vault", () => {
+    const demo = buildDemoData(NOW);
+    expect(demo.connections).toHaveLength(9);
+    expect(demo.settings.monthlyBudget).toBe(800);
+    expect(demo.settings.lowBalanceCny).toBe(50);
+    const overview = computeOverview(demo.connections, demo.settings);
+    expect(overview.activeCount).toBe(9);
+    expect(overview.totalBalanceCny).toBeCloseTo(256.34, 2);
+    expect(overview.subscriptionMonthlyCny).toBeCloseTo(387, 1);
+    expect(overview.budgetPct).toBeCloseTo(65, 0);
+  });
+
+  it("keeps subscription renewal dates in the future", () => {
+    const demo = buildDemoData(NOW);
+    const subs = subscriptionList(demo.connections, demo.settings);
+    expect(subs).toHaveLength(3);
+    for (const s of subs) {
+      expect(new Date(s.renewAt!).getTime()).toBeGreaterThan(NOW.getTime());
+    }
+  });
+
+  it("matches the last chart point with the live snapshot total", () => {
+    const demo = buildDemoData(NOW);
+    const overview = computeOverview(demo.connections, demo.settings);
+    const series = buildSeries(demo.connections, demo.history, demo.settings, 30, NOW);
+    expect(series).toHaveLength(30);
+    expect(series[series.length - 1].balanceCny).toBeCloseTo(overview.totalBalanceCny, 2);
+  });
+
+  it("spend composition adds up to total spend on every day", () => {
+    const demo = buildDemoData(NOW);
+    const series = buildSeries(demo.connections, demo.history, demo.settings, 30, NOW);
+    for (const point of series) {
+      const sum = Object.values(point.byProvider).reduce((a, b) => a + b, 0);
+      expect(sum).toBeCloseTo(point.spendCny, 4);
+    }
+  });
+
+  it("produces non-empty insights and alerts for the demo vault", () => {
+    const demo = buildDemoData(NOW);
+    const alerts = systemAlerts(demo.connections, demo.settings);
+    expect(alerts.length).toBeGreaterThan(0);
+  });
+});
+
+describe("peak schedule", () => {
+  it("computes DeepSeek official peak windows (Beijing weekdays, holidays off-peak) and Ollama", () => {
+    const t = Date.parse("2026-12-31T12:16:00Z");
+    // 北京时间周四 20:16：谷时，之后是元旦假期 + 周末，下一次高峰为 1/4 周一 09:00（01:00Z）
+    const ds = peakStatusFor("deepseek", t);
+    expect(ds).not.toBeNull();
+    expect(ds!.inPeak).toBe(false);
+    expect(ds!.label).toBe("谷时");
+    expect(ds!.start).toBe(Date.parse("2026-12-31T10:00:00Z"));
+    expect(ds!.end).toBe(Date.parse("2027-01-04T01:00:00Z"));
+    // 北京时间周四 10:00：高峰 09:00–12:00
+    const peak = peakStatusFor("deepseek", Date.parse("2026-12-31T02:00:00Z"));
+    expect(peak!.inPeak).toBe(true);
+    expect(peak!.start).toBe(Date.parse("2026-12-31T01:00:00Z"));
+    expect(peak!.end).toBe(Date.parse("2026-12-31T04:00:00Z"));
+    // 午间谷时 12:00–14:00
+    const noon = peakStatusFor("deepseek", Date.parse("2026-12-31T05:00:00Z"));
+    expect(noon!.inPeak).toBe(false);
+    expect(noon!.start).toBe(Date.parse("2026-12-31T04:00:00Z"));
+    expect(noon!.end).toBe(Date.parse("2026-12-31T06:00:00Z"));
+    // 周六中午全天谷时
+    const weekend = peakStatusFor("deepseek", Date.parse("2027-01-02T04:00:00Z"));
+    expect(weekend!.inPeak).toBe(false);
+    const ol = peakStatusFor("ollama", t);
+    expect(ol!.inPeak).toBe(false);
+    expect(ol!.end).toBe(Date.parse("2026-12-31T18:00:00Z"));
+    const rules = PEAK_RULES.map((rule) => evaluatePeak(rule, t));
+    expect(rules.every((s) => !!s && s.end > t && s.start <= t)).toBe(true);
+  });
+});
+
+describe("qwen cookie adapter", () => {
+  it("reads personal Token Plan usage and full plan details through console cookie APIs", async () => {
+    const calls: Array<{ url: string; init: any }> = [];
+    const ok = (data: unknown) => new Response(JSON.stringify({ successResponse: true, code: "200", data: { DataV2: { data: { data } } } }), { status: 200 });
+    const fetchImpl = async (url: any, init: any) => {
+      const u = String(url);
+      calls.push({ url: u, init });
+      if (u.includes("info.json")) {
+        return new Response(JSON.stringify({ successResponse: true, data: { secToken: "sec-123" } }), { status: 200 });
+      }
+      const body = decodeURIComponent(String(init?.body ?? "").replace(/\+/g, " "));
+      if (body.includes("tokenplan/personal/api/v2/usage")) {
+        return ok({
+          per1MonthPercentage: 0.5, per1MonthUsedCredits: 500, per1MonthTotalCredits: 1000,
+          per1MonthResetTime: Date.parse("2027-01-30T00:00:00Z"),
+        });
+      }
+      if (body.includes("tokenplan/personal/api/v2/subscription")) {
+        return ok({
+          instanceCode: "inst-1", specCode: "lite", remainingDays: 29,
+          startTime: Date.parse("2026-12-29T15:41:26Z"), endTime: Date.parse("2027-01-29T16:00:00Z"),
+          autoRenewFlag: true, status: "VALID",
+        });
+      }
+      if (body.includes("tokenplan/personal/api/v2/quota-config")) {
+        return ok({ standard: { five_hour: 3000, monthly: 80000 }, addon_quota: { extrabundle: 20000 }, lite: { five_hour: 700, monthly: 20000 } });
+      }
+      if (body.includes("tokenplan/personal/api/v2/addon/list")) {
+        return ok({ total: 1, items: [{ id: "addon-1", name: "Token Plan 加油包", status: "ACTIVE", totalCredits: 20000, usedCredits: 1000, remainingCredits: 19000, expireTime: Date.parse("2027-01-29T16:00:00Z") }] });
+      }
+      if (body.includes("listTokenPlanModels")) {
+        return ok({ total: 1, list: [{ modelId: "qwen-max", name: JSON.stringify({ "zh-CN": "千问 Max", "en-US": "Qwen Max" }), provider: "qwen", capabilities: ["TG", "Reasoning"], editions: ["PERSONAL"], isNew: true, badgeLabel: "限时夜间4折" }] });
+      }
+      if (body.includes("getModelMonitorDataWithOss")) {
+        const t1 = Date.parse("2026-12-30T16:00:00Z");
+        const t2 = Date.parse("2026-12-31T16:00:00Z");
+        return ok({ originData: [
+          { labels: { unit: "tokens", usage_type: "total_tokens" }, points: [{ value: 100, timestamp: t1 }, { value: 200, timestamp: t2 }] },
+          { labels: { unit: "tokens", usage_type: "input_tokens" }, points: [{ value: 80, timestamp: t1 }, { value: 150, timestamp: t2 }] },
+          { labels: { unit: "tokens", usage_type: "output_tokens" }, points: [{ value: 20, timestamp: t1 }, { value: 50, timestamp: t2 }] },
+        ] });
+      }
+      return ok({});
+    };
+    const snap = await refreshConnection({
+      id: "q1", providerId: "qwen", authMode: "cookie", label: "千问", secret: "login_ticket=abc; cookie2=def", meta: {},
+      enabled: true, addedAt: NOW.getTime(), createdAt: NOW.getTime(), updatedAt: NOW.getTime(),
+    } as any, { fetchImpl: fetchImpl as any, now: NOW });
+    expect(calls.length).toBe(7);
+    expect(decodeURIComponent(calls[1].url)).toContain("tokenplan/personal/api/v2/usage");
+    expect(String(calls[1].init.body)).toContain("sec_token=sec-123");
+    expect(String(calls[1].init.body)).toContain("region=cn-beijing");
+    expect(calls[1].init.headers.cookie).toBe("login_ticket=abc; cookie2=def");
+    const monthly = snap.quotas?.find((w) => w.id === "monthly");
+    expect(monthly?.usedPct).toBe(50);
+    expect(monthly?.used).toBe(500);
+    expect(monthly?.limit).toBe(1000);
+    expect(monthly?.resetAt).toBe("2027-01-30T00:00:00.000Z");
+    expect(snap.plan?.name).toBe("千问 Token Plan Lite");
+    expect(snap.plan?.renewAt).toBe("2027-01-29T16:00:00.000Z");
+    const tp = snap.tokenPlan!;
+    expect(tp).toBeTruthy();
+    expect(tp.status).toBe("生效中");
+    expect(tp.instanceCode).toBe("inst-1");
+    expect(tp.remainingDays).toBe(29);
+    expect(tp.autoRenew).toBe(true);
+    expect(tp.region).toBe("cn-beijing");
+    expect(tp.edition).toBe("个人版");
+    expect(tp.totalCredits).toBe(1000);
+    expect(tp.usedCredits).toBe(500);
+    expect(tp.remainingCredits).toBe(500);
+    expect(tp.usedPct).toBe(50);
+    expect(tp.remainingPct).toBe(50);
+    expect(tp.quotaConfig).toMatchObject({ fiveHour: 700, monthly: 20000, addonExtraBundle: 20000 });
+    expect(tp.quotaConfig?.tiers?.length).toBe(2);
+    expect(tp.addons).toHaveLength(1);
+    expect(tp.addons?.[0]).toMatchObject({ id: "addon-1", name: "Token Plan 加油包", totalCredits: 20000, remainingCredits: 19000 });
+    expect(tp.addonTotal).toBe(1);
+    expect(tp.models).toHaveLength(1);
+    expect(tp.models?.[0]).toMatchObject({ id: "qwen-max", name: "千问 Max", capabilities: ["文本生成", "推理模型"], isNew: true, badgeLabel: "限时夜间4折" });
+    expect(tp.dailyUsage).toEqual([
+      { date: "2026-12-30", total: 100, input: 80, output: 20 },
+      { date: "2026-12-31", total: 200, input: 150, output: 50 },
+    ]);
+    expect(tp.usageUnit).toBe("tokens");
+  });
+});
+
+describe("local backend", () => {
+  it("hides secrets in views but can export them explicitly", async () => {
+    const storage = memoryStorage();
+    const backend = createLocalBackend({ storage, now: () => NOW });
+    const view = await backend.importDemo();
+    expect(view.connections).toHaveLength(9);
+    let withSecret = 0;
+    for (const c of view.connections) {
+      expect((c as unknown as Record<string, unknown>).secret).toBeUndefined();
+      if (c.hasSecret) {
+        withSecret += 1;
+        expect(c.secretHint).toContain("••");
+        expect(c.secretHint).not.toContain("secret");
+      }
+    }
+    expect(withSecret).toBeGreaterThan(0);
+    const plain = JSON.parse(await backend.exportVault(false));
+    expect(JSON.stringify(plain)).not.toContain("sk-demo-deepseek-000000");
+    const withSecrets = JSON.parse(await backend.exportVault(true));
+    expect(JSON.stringify(withSecrets)).toContain("sk-demo-deepseek-000000");
+    const masked = maskedSecret("sk-demo-deepseek-000000");
+    expect(masked).toContain("••");
+    expect(masked).not.toBe("sk-demo-deepseek-000000");
+  });
+
+  it("adds manual subscriptions without touching the network", async () => {
+    const storage = memoryStorage();
+    const backend = createLocalBackend({
+      storage,
+      now: () => NOW,
+      fetchImpl: (async () => { throw new Error("network must not be called"); }) as typeof fetch,
+    });
+    const view = await backend.addConnection({
+      providerId: "chatgpt",
+      authMode: "manual",
+      label: "ChatGPT Plus",
+      manualPlan: {
+        planId: "plus", name: "ChatGPT Plus", price: 20, currency: "USD",
+        cycle: "monthly", renewAt: new Date(NOW.getTime() + 5 * 86400000).toISOString(),
+      },
+    });
+    expect(view.connections).toHaveLength(1);
+    const subs = subscriptionList(view.connections as never, view.settings);
+    expect(subs).toHaveLength(1);
+    expect(subs[0].planName).toBe("ChatGPT Plus");
+    expect(subs[0].monthlyCny).toBeCloseTo(144, 5);
+    const refreshed = await backend.saveSettings({ currency: "USD", monthlyBudget: 1200 });
+    expect(refreshed.settings.currency).toBe("USD");
+    expect(refreshed.settings.monthlyBudget).toBe(1200);
+    const cleared = await backend.clearAll();
+    expect(cleared.connections).toHaveLength(0);
+    expect(cleared.demo).toBe(false);
+  });
+});

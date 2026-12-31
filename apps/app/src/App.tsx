@@ -1,0 +1,271 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  allQuotas, computeOverview, formatMoney, subscriptionList, worstQuota,
+} from "@tokenlens/core";
+import {
+  BellRing, ChevronRight, CreditCard, Gauge, LayoutGrid, ListChecks, Plus, RefreshCw, Settings2, Sparkles, Wallet,
+} from "lucide-react";
+import { useApp, type Tab } from "./store";
+import { isDesktop, openWidgetPreview } from "./backend";
+import Overview from "./pages/Overview";
+import Accounts from "./pages/Accounts";
+import Quotas from "./pages/Quotas";
+import Trends from "./pages/Trends";
+import Subscriptions from "./pages/Subscriptions";
+import SettingsPage from "./pages/SettingsPage";
+import AddConnection from "./components/AddConnection";
+import ConnectionDetail from "./components/ConnectionDetail";
+import Onboarding from "./components/Onboarding";
+import { ConfirmDialog, ToastHost } from "./components/Dialogs";
+import { Spinner } from "./components/ui";
+
+const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = [
+  { id: "overview", label: "总览", short: "总览", icon: <LayoutGrid size={19} /> },
+  { id: "accounts", label: "账户", short: "账户", icon: <Wallet size={19} /> },
+  { id: "quotas", label: "套餐额度", short: "额度", icon: <Gauge size={19} /> },
+  { id: "trends", label: "花费趋势", short: "趋势", icon: <ListChecks size={19} /> },
+  { id: "subs", label: "订阅账单", short: "订阅", icon: <CreditCard size={19} /> },
+];
+
+function Brand({ onClick, compact }: { onClick?: () => void; compact?: boolean }) {
+  return (
+    <button className={`brand ${compact ? "brand-compact" : ""}`} onClick={onClick} aria-label="余量 TokenLens">
+      <span className="brand-mark"><span /></span>
+      <span className="brand-text"><strong>余量</strong><small>TokenLens</small></span>
+    </button>
+  );
+}
+
+export default function App() {
+  const {
+    data, loading, tab, setTab, refresh, refreshing, refreshingIds, fxRefreshing,
+    confirmState, setConfirmState, toasts, dismissToast, addOpen, setAddOpen, openAdd, detailId, openDetail, closeDetail,
+  } = useApp();
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [clock, setClock] = useState(() => new Date());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setClock(new Date()), 60000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const apply = () => {
+      const pref = data?.settings.theme ?? "system";
+      const dark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    };
+    apply();
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, [data?.settings.theme]);
+
+  useEffect(() => {
+    const apply = () => {
+      const raw = window.location.hash.replace(/^#/, "");
+      if (!raw) return;
+      const params = new URLSearchParams(raw);
+      const t = params.get("tab") as Tab | null;
+      if (t && (NAV.some((n) => n.id === t) || t === "settings")) setTab(t);
+      if (params.get("add") === "1") openAdd();
+      const conn = params.get("connection");
+      if (conn) openDetail(conn);
+    };
+    apply();
+    window.addEventListener("hashchange", apply);
+    return () => window.removeEventListener("hashchange", apply);
+  }, [setTab, openAdd, openDetail]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openAdd();
+        return;
+      }
+      if (e.key === "Escape") {
+        if (confirmState) setConfirmState(null);
+        else if (detailId) closeDetail();
+        else if (addOpen) setAddOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [addOpen, closeDetail, confirmState, detailId, openAdd, setAddOpen, setConfirmState]);
+
+  const stats = useMemo(() => {
+    if (!data) return { accountsBadge: 0, quotaBadge: 0, subsBadge: 0, overview: null as ReturnType<typeof computeOverview> | null, quotaTotal: 0 };
+    const enabled = data.connections.filter((c) => c.enabled);
+    const overview = computeOverview(data.connections, data.settings);
+    const quotaList = enabled.flatMap((c) => allQuotas(c));
+    const risk = enabled.filter((c) => {
+      const q = worstQuota(c);
+      return q && !q.unlimited && q.usedPct >= 80;
+    }).length;
+    const subs = subscriptionList(data.connections, data.settings);
+    const soon = subs.filter((s) => {
+      if (!s.renewAt) return false;
+      const diff = new Date(s.renewAt).getTime() - clock.getTime();
+      return diff >= 0 && diff <= 7 * 86400000;
+    }).length;
+    return {
+      accountsBadge: enabled.filter((c) => c.lastError).length,
+      quotaBadge: risk,
+      subsBadge: soon,
+      overview,
+      quotaTotal: quotaList.length,
+    };
+  }, [data, clock]);
+
+  if (loading) {
+    return (
+      <div className="boot-screen">
+        <div className="boot-mark"><span /></div>
+        <div className="boot-name">余量 <small>TokenLens</small></div>
+        <div className="boot-bar"><span /></div>
+        <p>正在打开你的本地保险箱…</p>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="boot-screen error">
+        <div className="boot-name">读取本地数据失败</div>
+        <p>请刷新页面重试，或检查浏览器是否禁用了本地存储。</p>
+        <button className="btn btn-primary" onClick={() => window.location.reload()}>重新加载</button>
+      </div>
+    );
+  }
+
+  const activeNav = NAV.find((n) => n.id === tab);
+  const title = tab === "settings" ? "设置" : activeNav?.label ?? "总览";
+  const demo = data.demo;
+  const refreshDisabled = refreshing || refreshingIds.size > 0;
+  const confirmed = async () => {
+    if (!confirmState) return;
+    setConfirmBusy(true);
+    try {
+      await confirmState.onConfirm();
+      setConfirmState(null);
+    } catch {
+      // 失败时保留弹窗，让用户看到错误
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  const navBtn = (n: (typeof NAV)[number], mobile = false) => {
+    const active = tab === n.id;
+    const badge = n.id === "accounts" ? stats.accountsBadge : n.id === "quotas" ? stats.quotaBadge : n.id === "subs" ? stats.subsBadge : 0;
+    return (
+      <button
+        key={n.id}
+        className={`${mobile ? "bnav-item" : "nav-item"} ${active ? "active" : ""}`}
+        onClick={() => setTab(n.id)}
+        aria-current={active ? "page" : undefined}
+        title={mobile ? n.label : undefined}
+      >
+        <span className="nav-ico">{n.icon}</span>
+        <span className="nav-label">{mobile ? n.short : n.label}</span>
+        {badge > 0 && <span className="nav-badge">{badge}</span>}
+      </button>
+    );
+  };
+
+  return (
+    <div className={`app-shell ${isDesktop() ? "is-desktop" : "is-web"}`}>
+      <aside className="sidebar">
+        <div className="sidebar-head">
+          <Brand onClick={() => setTab("overview")} />
+          {demo && <span className="demo-chip"><Sparkles size={11} /> 演示</span>}
+        </div>
+        <nav className="side-nav" aria-label="主导航">
+          <span className="side-label">工作台</span>
+          {NAV.map((n) => navBtn(n))}
+        </nav>
+        <div className="side-spacer" />
+        {stats.overview && (
+          <div className="side-summary">
+            <div className="ss-label"><span className="live-dot" /> {demo ? "演示总余额" : "全部账户余额"}</div>
+            <div className="ss-amount">{formatMoney(stats.overview.totalBalanceCny, data.settings.currency === "CNY" ? "CNY" : "CNY", { hide: data.settings.hideAmounts, compact: true })}</div>
+            <div className="ss-meta">
+              <span>{stats.overview.activeCount} 个账户在线</span>
+              <span>健康分 {stats.overview.health.score}</span>
+            </div>
+            <button className="ss-detail" onClick={() => setTab("overview")}>查看总览 <ChevronRight size={13} /></button>
+          </div>
+        )}
+        <div className="side-actions">
+          {isDesktop() && (
+            <button className="btn btn-ghost btn-block" onClick={() => openWidgetPreview()}>
+              <BellRing size={15} /> 显示桌面浮窗
+            </button>
+          )}
+          <button className="btn btn-primary btn-block" onClick={() => openAdd()}><Plus size={16} /> 添加账户 <kbd className="btn-kbd">⌘K</kbd></button>
+        </div>
+        <nav className="side-foot">
+          <button className={`nav-item ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}>
+            <span className="nav-ico"><Settings2 size={19} /></span><span className="nav-label">设置</span>
+          </button>
+          <div className="side-version">
+              <span>余量 v0.2.1</span>
+            <span>{data.settings.hideAmounts ? "金额已隐藏" : `${formatMoney(data.settings.fxUSDCNY, "CNY", { decimals: 2 })} / USD`}</span>
+          </div>
+        </nav>
+      </aside>
+
+      <div className="main-col">
+        <header className="mobile-top">
+          <Brand compact onClick={() => setTab("overview")} />
+          <div className="mt-title">{title}{demo && <span className="demo-chip"><Sparkles size={10} /> 演示</span>}</div>
+          <div className="mt-actions">
+            <button className="icon-btn" aria-label="刷新全部" disabled={refreshDisabled} onClick={() => void refresh()}>
+              <RefreshCw size={18} className={refreshDisabled ? "spin" : ""} />
+            </button>
+            <button className={`icon-btn ${tab === "settings" ? "active" : ""}`} aria-label="设置" onClick={() => setTab("settings")}><Settings2 size={18} /></button>
+          </div>
+        </header>
+        <div className="top-progress" data-on={refreshing || fxRefreshing ? "1" : "0"}><span /></div>
+
+        <main className="content" id="main-content">
+          {tab === "overview" && <Overview />}
+          {tab === "accounts" && <Accounts />}
+          {tab === "quotas" && <Quotas />}
+          {tab === "trends" && <Trends />}
+          {tab === "subs" && <Subscriptions />}
+          {tab === "settings" && <SettingsPage />}
+          <footer className="page-foot">
+          <span>余量 TokenLens · v0.2.1 · 本机存储，无云端账户</span>
+            <span className="page-foot-dots"><i /><i /><i /></span>
+          </footer>
+        </main>
+
+        <nav className="bottom-nav" aria-label="底部导航">
+          {NAV.map((n) => navBtn(n, true))}
+        </nav>
+      </div>
+
+      {data.connections.length === 0 && !data.settings.onboarded && <Onboarding />}
+      {addOpen && <AddConnection />}
+      {detailId && <ConnectionDetail />}
+      {confirmState && (
+        <ConfirmDialog
+          title={confirmState.title}
+          body={confirmState.body}
+          confirmLabel={confirmState.confirmLabel}
+          danger={confirmState.danger}
+          busy={confirmBusy}
+          onClose={() => { if (!confirmBusy) setConfirmState(null); }}
+          onConfirm={() => { void confirmed(); }}
+        />
+      )}
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}

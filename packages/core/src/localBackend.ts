@@ -1,0 +1,361 @@
+import type {
+  AccountAlertOverride,
+  AppData,
+  AppDataView,
+  Backend,
+  ConnectionInput,
+  ConnectionPatch,
+  ConnectionRecord,
+  ConnectionView,
+  DeviceFlowPollResult,
+  DeviceFlowStart,
+  DiscoveredCredential,
+  HistoryPoint,
+  Settings,
+} from "./types";
+import { refreshConnection, startGitHubDeviceFlow, pollGitHubDeviceFlow } from "./providers/adapters";
+import type { CliRunner } from "./providers/adapters";
+import { getProvider } from "./providers/definitions";
+import { defaultSettings, normalizeSettings } from "./defaults";
+import { buildDemoData } from "./demo";
+import { maskedSecret, uid } from "./format";
+import { fetchRadar } from "./radar";
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface LocalBackendOptions {
+  storage?: StorageLike;
+  fetchImpl?: typeof fetch;
+  now?: () => Date;
+  key?: string;
+  /** Optional local CLI runner (desktop host); lets qwen / bl CLI adapters work. */
+  execCli?: CliRunner;
+}
+
+const STORAGE_KEY = "tokenlens.v1";
+
+function memoryStorage(): StorageLike {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => { m.set(k, v); },
+    removeItem: (k) => { m.delete(k); },
+  };
+}
+
+function emptyData(): AppData {
+  return { version: 1, connections: [], history: [], settings: defaultSettings(), demo: false };
+}
+
+function toView(record: ConnectionRecord): ConnectionView {
+  const { secret, ...rest } = record;
+  return { ...rest, hasSecret: Boolean(secret), secretHint: secret ? maskedSecret(secret) : undefined };
+}
+
+export function makeView(data: AppData, encryption: "os" | "local" | "none" = "local"): AppDataView {
+  return {
+    version: data.version,
+    connections: data.connections.map(toView),
+    history: data.history,
+    settings: data.settings,
+    demo: data.demo,
+    encryption,
+    radar: data.radar,
+  };
+}
+
+function quotaSig(record: ConnectionRecord): string | undefined {
+  const quotas = record.snapshot?.quotas;
+  if (!quotas?.length) return undefined;
+  return quotas.map((q) => `${q.id}:${Math.round(q.usedPct)}`).join("|");
+}
+
+function recordHistory(data: AppData, record: ConnectionRecord, at: string): void {
+  const snap = record.snapshot;
+  if (!snap) return;
+  if (!snap.balance && !snap.spend && !snap.quotas?.length) return;
+  const point: HistoryPoint = {
+    id: uid("h"),
+    connectionId: record.id,
+    providerId: record.providerId,
+    at,
+    balance: snap.balance ? { ...snap.balance } : undefined,
+    todaySpend: snap.spend?.today !== undefined ? { amount: snap.spend.today, currency: snap.spend.currency } : undefined,
+    monthSpend: snap.spend?.month !== undefined ? { amount: snap.spend.month, currency: snap.spend.currency } : undefined,
+    quotaSig: quotaSig(record),
+  };
+  data.history.push(point);
+  if (data.history.length > 4000) data.history.splice(0, data.history.length - 4000);
+}
+
+export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
+  const storage = opts.storage ?? (typeof localStorage !== "undefined" ? localStorage : memoryStorage());
+  const fetchImpl = opts.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const now = opts.now ?? (() => new Date());
+  const key = opts.key ?? STORAGE_KEY;
+  const listeners = new Set<(data: AppDataView) => void>();
+  const pendingHosts = new Map<string, string | undefined>();
+
+  const read = (): AppData => {
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) return emptyData();
+      const parsed = JSON.parse(raw) as AppData;
+      const data: AppData = {
+        version: 1,
+        connections: Array.isArray(parsed.connections) ? parsed.connections : [],
+        history: Array.isArray(parsed.history) ? parsed.history : [],
+        settings: normalizeSettings(parsed.settings),
+        demo: Boolean(parsed.demo),
+        radar: parsed.radar,
+      };
+      // Migrate plan overrides and stale fields on old records.
+      data.connections = data.connections.map((c) => ({
+        ...c,
+        meta: c.meta ?? {},
+        enabled: c.enabled !== false,
+        addedAt: c.addedAt ?? now().toISOString(),
+      }));
+      return data;
+    } catch {
+      return emptyData();
+    }
+  };
+
+  let data = read();
+  const write = () => {
+    storage.setItem(key, JSON.stringify(data));
+  };
+  const emit = () => {
+    const view = makeView(data, "local");
+    listeners.forEach((cb) => {
+      try { cb(view); } catch { /* ignore listener errors */ }
+    });
+  };
+  const commit = () => {
+    write();
+    emit();
+  };
+
+  const refreshRecords = async (targets: ConnectionRecord[]): Promise<void> => {
+    if (data.demo) return; // demo vault keeps its synthetic snapshots stable
+    await Promise.all(targets.map(async (record) => {
+      const at = now().toISOString();
+      try {
+        const snapshot = await refreshConnection(record, { fetchImpl, now: now(), execCli: opts.execCli });
+        record.snapshot = snapshot;
+        record.lastSyncAt = at;
+        delete record.lastError;
+        recordHistory(data, record, at);
+      } catch (err: any) {
+        record.lastError = err?.message ?? String(err);
+      }
+    }));
+  };
+
+  const api: Backend = {
+    kind: "local",
+    async load() {
+      data = read();
+      return makeView(data, "local");
+    },
+    async addConnection(input: ConnectionInput) {
+      const provider = getProvider(input.providerId);
+      const meta: Record<string, string> = {};
+      for (const field of provider.fields ?? []) {
+        if (field.defaultValue !== undefined) meta[field.key] = field.defaultValue;
+      }
+      Object.assign(meta, input.meta ?? {});
+      const authMode = input.authMode ?? provider.methods[0];
+      const same = data.connections.filter((c) => c.providerId === provider.id).length;
+      const record: ConnectionRecord = {
+        id: uid("c"),
+        providerId: provider.id,
+        authMode,
+        label: input.label?.trim() || (same ? `${provider.name} ${same + 1}` : provider.name),
+        secret: input.secret?.trim() || undefined,
+        meta,
+        enabled: true,
+        addedAt: now().toISOString(),
+        manualPlan: input.manualPlan,
+      };
+      data.connections.push(record);
+      data.demo = false;
+      await refreshRecords([record]);
+      commit();
+      return makeView(data, "local");
+    },
+    async updateConnection(id: string, patch: ConnectionPatch) {
+      const record = data.connections.find((c) => c.id === id);
+      if (!record) throw new Error("找不到这条连接。");
+      const before = JSON.stringify({ meta: record.meta, secret: record.secret, manualPlan: record.manualPlan, authMode: record.authMode });
+      if (patch.label !== undefined) record.label = patch.label.trim() || record.label;
+      if (patch.meta !== undefined) record.meta = { ...record.meta, ...patch.meta };
+      if (patch.secret !== undefined && patch.secret !== "") record.secret = patch.secret.trim();
+      if (patch.planOverride === null) delete record.planOverride;
+      else if (patch.planOverride !== undefined) record.planOverride = patch.planOverride;
+      if (patch.manualPlan !== undefined) record.manualPlan = patch.manualPlan;
+      if (patch.enabled !== undefined) record.enabled = patch.enabled;
+      if (patch.alert === null) delete record.alert;
+      else if (patch.alert !== undefined) {
+        const next: AccountAlertOverride = { ...(record.alert ?? {}) };
+        for (const [k, v] of Object.entries(patch.alert)) {
+          if (v === undefined) continue;
+          (next as any)[k] = v;
+        }
+        record.alert = next;
+      }
+      const after = JSON.stringify({ meta: record.meta, secret: record.secret, manualPlan: record.manualPlan, authMode: record.authMode });
+      const needsRefresh = before !== after || patch.enabled === true;
+      if (needsRefresh && record.enabled) {
+        if (record.authMode === "manual" && record.manualPlan) {
+          await refreshRecords([record]);
+        } else {
+          await refreshRecords([record]);
+        }
+      }
+      commit();
+      return makeView(data, "local");
+    },
+    async removeConnection(id: string) {
+      data.connections = data.connections.filter((c) => c.id !== id);
+      data.history = data.history.filter((h) => h.connectionId !== id);
+      commit();
+      return makeView(data, "local");
+    },
+    async refresh(ids?: string[]) {
+      const set = ids ? new Set(ids) : null;
+      const targets = data.connections.filter((c) => c.enabled && (!set || set.has(c.id)));
+      await refreshRecords(targets);
+      commit();
+      return makeView(data, "local");
+    },
+    async refreshRadar() {
+      if (!data.settings.radarEnabled) {
+        delete data.radar;
+        commit();
+        return makeView(data, "local");
+      }
+      const radar = await fetchRadar({ fetchImpl, now: now().getTime() });
+      data.radar = radar;
+      write();
+      emit();
+      return makeView(data, "local");
+    },
+    async saveSettings(patch: Partial<Settings>) {
+      data.settings = normalizeSettings(patch, data.settings);
+      commit();
+      return makeView(data, "local");
+    },
+    async importDemo() {
+      data = buildDemoData(now(), data.settings);
+      commit();
+      return makeView(data, "local");
+    },
+    async clearAll() {
+      data = emptyData();
+      commit();
+      return makeView(data, "local");
+    },
+    async exportVault(includeSecrets: boolean) {
+      const payload = {
+        app: "tokenlens",
+        version: 1,
+        exportedAt: now().toISOString(),
+        data: {
+          version: 1,
+          connections: data.connections.map((c) => (includeSecrets ? c : { ...c, secret: undefined })),
+          history: data.history,
+          settings: data.settings,
+        },
+      };
+      return JSON.stringify(payload, null, 2);
+    },
+    async importVault(json: string) {
+      let parsed: any;
+      try { parsed = JSON.parse(json); } catch { throw new Error("备份文件不是有效的 JSON。"); }
+      const src: AppData | undefined = parsed?.data ?? parsed;
+      if (!src || !Array.isArray(src.connections)) throw new Error("备份文件格式不正确：缺少连接列表。");
+      const existing = new Map(data.connections.map((c) => [c.id, c]));
+      const connections: ConnectionRecord[] = src.connections
+        .filter((c: any) => c && typeof c.id === "string" && typeof c.providerId === "string")
+        .map((c: any) => {
+          const old = existing.get(c.id);
+          const secret = typeof c.secret === "string" && c.secret ? c.secret : old?.secret;
+          return {
+            id: c.id,
+            providerId: c.providerId,
+            authMode: c.authMode ?? "apikey",
+            label: c.label ?? getProvider(c.providerId)?.name ?? c.providerId,
+            secret,
+            meta: c.meta ?? {},
+            enabled: c.enabled !== false,
+            addedAt: c.addedAt ?? now().toISOString(),
+            lastSyncAt: c.lastSyncAt,
+            lastError: c.lastError,
+            snapshot: c.snapshot,
+            planOverride: c.planOverride,
+            manualPlan: c.manualPlan,
+            alert: c.alert,
+          } as ConnectionRecord;
+        });
+      data = {
+        version: 1,
+        connections,
+        history: Array.isArray(src.history) ? src.history : [],
+        settings: normalizeSettings(src.settings),
+        demo: false,
+      };
+      commit();
+      return makeView(data, "local");
+    },
+    async refreshFx() {
+      const prev = data.settings.fxUSDCNY;
+      try {
+        const res = await fetchImpl("https://api.frankfurter.app/latest?from=USD&to=CNY", { signal: AbortSignal.timeout(10000) });
+        if (!res.ok) throw new Error("fx http " + res.status);
+        const json: any = await res.json();
+        const rate = Number(json?.rates?.CNY);
+        if (!Number.isFinite(rate) || rate <= 0) throw new Error("fx bad rate");
+        data.settings.fxUSDCNY = Math.round(rate * 10000) / 10000;
+      } catch {
+        try {
+          const res = await fetchImpl("https://open.er-api.com/v6/latest/USD", { signal: AbortSignal.timeout(10000) });
+          if (!res.ok) throw new Error("fx http " + res.status);
+          const json: any = await res.json();
+          const rate = Number(json?.rates?.CNY);
+          if (!Number.isFinite(rate) || rate <= 0) throw new Error("fx bad rate");
+          data.settings.fxUSDCNY = Math.round(rate * 10000) / 10000;
+        } catch {
+          data.settings.fxUSDCNY = prev;
+          throw new Error("汇率更新失败，请检查网络后重试。");
+        }
+      }
+      data.settings.fxUpdatedAt = now().toISOString();
+      commit();
+      return makeView(data, "local");
+    },
+    async copilotStart(enterpriseHost?: string): Promise<DeviceFlowStart> {
+      const start = await startGitHubDeviceFlow(enterpriseHost, fetchImpl);
+      pendingHosts.set(start.deviceCode, enterpriseHost);
+      return start;
+    },
+    async copilotPoll(deviceCode: string, interval: number): Promise<DeviceFlowPollResult> {
+      return pollGitHubDeviceFlow(deviceCode, interval, pendingHosts.get(deviceCode), fetchImpl);
+    },
+    onUpdate(cb) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    info: {
+      version: "0.2.0",
+      platform: typeof navigator !== "undefined" ? navigator.platform : "web",
+      encryption: "local",
+    },
+  };
+  return api;
+}
