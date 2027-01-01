@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { PROVIDERS, formatMoney, getProvider, relativeTime, type CardBackgroundConfig, type PluginSummary, type Settings } from "@tokenlens/core";
+import { PROVIDERS, formatMoney, getProvider, relativeTime, type CardBackgroundConfig, type ConnectionView, type PluginSummary, type Settings } from "@tokenlens/core";
 import {
   ArrowUpCircle, Bell, Check, ChevronRight, CircleDollarSign, Cloud, Download, ExternalLink, Eye, EyeOff, FileJson, Flame, FolderOpen, Globe2, HardDriveDownload, Image as ImageIcon, Info, Laptop,
   LayoutDashboard, Lock, MonitorSmartphone, Moon, PackageOpen, Palette, Pin, Play, Puzzle, Radar, RefreshCw, RotateCcw, Save, ScanSearch, Settings2, ShieldCheck, Smartphone, Sun, Trash2, Upload, Wallet, Wand2,
@@ -8,7 +8,7 @@ import { useApp } from "../store";
 import { isDesktop, openExternal } from "../backend";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Field, IconBtn, Kbd, PageHead, ProviderMark, SectionHead, Segmented, Spinner, Tag, Toggle, useCopy } from "../components/ui";
-import { CARD_BG_KINDS, CardBackgroundPreview, resolveCardBackground } from "../components/CardBackground";
+import { CARD_BG_KINDS, CardBackgroundPreview, resolveCardBackground, resolveInnerCardBackground } from "../components/CardBackground";
 import { canUseMobileWidget, requestPinMobileWidget } from "../mobileWidget";
 
 function useDraftNumber(value: number, onCommit: (n: number) => void) {
@@ -35,6 +35,7 @@ export default function SettingsPage() {
   const budget = useDraftNumber(s?.monthlyBudget ?? 0, (n) => void saveSettings({ monthlyBudget: n }));
   const lowBal = useDraftNumber(s?.lowBalanceCny ?? 10, (n) => void saveSettings({ lowBalanceCny: n }));
   const threshold = useDraftNumber(s?.alertThresholdPct ?? 80, (n) => void saveSettings({ alertThresholdPct: Math.min(99, Math.max(50, n)) }));
+  const tpAlert = useDraftNumber(s?.tokenPlanAlertPct ?? 20, (n) => void saveSettings({ tokenPlanAlertPct: Math.min(100, Math.max(0, Math.round(n))) }));
   const peakLead = useDraftNumber(s?.peakAlertLeadMinutes ?? 2, (n) => void saveSettings({ peakAlertLeadMinutes: Math.min(30, Math.max(0, Math.round(n))) }));
   if (!s) return null;
 
@@ -218,13 +219,16 @@ export default function SettingsPage() {
           </section>
 
           <section className="card settings-card enter" id="set-budget">
-            <SectionHead title="预算与提醒" desc="设置月度预算与低余额阈值，自动生成提醒" />
+            <SectionHead title="预算与提醒" desc="充值余额与 Token Plan 分开检测、分开设置提醒阈值" />
             <div className="setting-inputs">
               <Field label="月度预算（人民币）" hint="包含 API 花费和订阅月费；填 0 表示不设预算">
                 <div className="input-affix"><span>¥</span><input inputMode="decimal" value={budget.text} onChange={(e) => budget.setText(e.target.value)} onBlur={budget.commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} /></div>
               </Field>
-              <Field label="低余额提醒阈值（人民币）" hint="按量账户折算后低于此值会提醒">
+              <Field label="充值余额提醒阈值（人民币）" hint="有充值余额的账户折算后低于此值会提醒，与 Token Plan 分开检测">
                 <div className="input-affix"><span>¥</span><input inputMode="decimal" value={lowBal.text} onChange={(e) => lowBal.setText(e.target.value)} onBlur={lowBal.commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} /></div>
+              </Field>
+              <Field label="Token Plan 剩余提醒（%）" hint="Token Plan 剩余额度低于此百分比时提醒；填 0 表示关闭，与充值余额独立">
+                <div className="input-affix"><span>%</span><input inputMode="numeric" value={tpAlert.text} onChange={(e) => tpAlert.setText(e.target.value)} onBlur={tpAlert.commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} /></div>
               </Field>
               <Field label="额度使用率提醒（%）" hint="任一额度窗口使用超过此比例时提醒你">
                 <div className="input-affix"><span>%</span><input inputMode="numeric" value={threshold.text} onChange={(e) => threshold.setText(e.target.value)} onBlur={threshold.commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} /></div>
@@ -232,8 +236,12 @@ export default function SettingsPage() {
             </div>
             <div className="settings-subhead"><Bell size={15} /> 通知类型</div>
             <div className="setting-row">
-              <div className="sr-label"><div className="sr-icon"><Wallet size={18} /></div><div><strong>低余额提醒</strong><span>账户余额低于阈值时通知</span></div></div>
-              <Toggle checked={s.notifications.lowBalance} onChange={(v) => patch({ notifications: { ...s.notifications, lowBalance: v } })} label="低余额提醒" />
+              <div className="sr-label"><div className="sr-icon"><Wallet size={18} /></div><div><strong>充值余额提醒</strong><span>账户充值余额低于阈值时通知</span></div></div>
+              <Toggle checked={s.notifications.lowBalance} onChange={(v) => patch({ notifications: { ...s.notifications, lowBalance: v } })} label="充值余额提醒" />
+            </div>
+            <div className="setting-row">
+              <div className="sr-label"><div className="sr-icon"><CircleDollarSign size={18} /></div><div><strong>Token Plan 余额提醒</strong><span>Token Plan 剩余百分比低于阈值时通知；充值余额与 Token Plan 同时存在时分开检测</span></div></div>
+              <Toggle checked={s.notifications.tokenPlan !== false} onChange={(v) => patch({ notifications: { ...s.notifications, tokenPlan: v } })} label="Token Plan 余额提醒" />
             </div>
             <div className="setting-row">
               <div className="sr-label"><div className="sr-icon"><ShieldCheck size={18} /></div><div><strong>额度告急提醒</strong><span>套餐窗口使用率超过设定比例时通知</span></div></div>
@@ -261,7 +269,7 @@ export default function SettingsPage() {
             <div className="setting-row">
               <div className="sr-label"><div className="sr-icon"><Info size={18} /></div><div><strong>当前版本</strong><span>{data?.update?.error ? `上次检查失败：${data.update.error}` : data?.update?.checkedAt ? `上次检查 ${relativeTime(data.update.checkedAt, new Date())}${data.update.latestVersion ? ` · 最新 v${data.update.latestVersion}` : ""}` : "尚未检查"}</span></div></div>
               <div className="set-inline">
-                <span className="set-pill">v{isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.2" : "0.3.2-pwa"}</span>
+                <span className="set-pill">v{isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.3" : "0.3.3-pwa"}</span>
                 {data?.update?.hasUpdate && <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>前往下载 <ExternalLink size={12} /></button>}
               </div>
             </div>
@@ -288,6 +296,24 @@ export default function SettingsPage() {
           <section className="card settings-card enter" id="set-card-bg">
             <SectionHead title="软件背景" desc="自定义整个软件与浮窗的背景：纯色、渐变、动态渐变、流沙渐变或图片" />
             <BackgroundEditor settings={s} plugins={data?.plugins ?? []} onChange={(p) => patch(p)} />
+          </section>
+
+          <section className="card settings-card enter" id="set-inner-bg">
+            <SectionHead title="内部卡片主题" desc="单独为首页主卡、套餐额度卡与账户卡换色，或只加一层毛玻璃模糊背景" />
+            <BackgroundEditor settings={s} plugins={data?.plugins ?? []} onChange={(p) => patch(p)} mode="inner" providersInUse={providersInUse} />
+          </section>
+
+          <section className="card settings-card enter" id="set-showoff">
+            <SectionHead
+              title="装B模式"
+              desc="所有余额、Token Plan 与额度都可以改成自定义数值，仅用于本机展示"
+              action={<Toggle checked={!!s.showOffMode} onChange={(v) => patch({ showOffMode: v })} label="装B模式" />}
+            />
+            {s.showOffMode ? (
+              <ShowOffEditor settings={s} connections={data?.connections ?? []} />
+            ) : (
+              <p className="showoff-hint">开启后，可以逐个账户自定义显示的余额、套餐名称、Token Plan 剩余百分比 / Credits 与额度剩余百分比；桌面浮窗和手机小组件也会同步显示。</p>
+            )}
           </section>
 
           {isDesktop() ? (
@@ -466,7 +492,7 @@ export default function SettingsPage() {
               <div className="about-logo"><span className="live-dot" /></div>
               <div>
                 <strong>余量 TokenLens</strong>
-            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.2" : "0.3.2-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
+            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.3" : "0.3.3-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
               </div>
               <Tag tone="green">桌面 + 手机</Tag>
             </div>
@@ -506,27 +532,54 @@ const CARD_BG_PRESETS: { id: string; name: string; config: CardBackgroundConfig 
   { id: "lime", name: "荧光绿", config: { kind: "solid", from: "#C7F24E", text: "dark" } },
 ];
 
-function BackgroundEditor({ settings, plugins, onChange }: {
+const INNER_BG_PRESETS: { id: string; name: string; config: CardBackgroundConfig }[] = [
+  { id: "glass-white", name: "毛玻璃 · 白", config: { kind: "blur", from: "#FFFFFF", opacity: 0.32, text: "auto" } },
+  { id: "glass-ink", name: "毛玻璃 · 墨", config: { kind: "blur", from: "#0E1116", opacity: 0.55, text: "light" } },
+  { id: "glass-lime", name: "毛玻璃 · 青柠", config: { kind: "blur", from: "#C7F24E", opacity: 0.24, text: "auto" } },
+];
+
+function BackgroundEditor({ settings, plugins, onChange, mode = "app", providersInUse = [] }: {
   settings: Settings;
   plugins: PluginSummary[];
   onChange: (patch: Partial<Settings>) => void;
+  mode?: "app" | "inner";
+  providersInUse?: string[];
 }) {
-  const cfg = resolveCardBackground(settings);
+  const isInner = mode === "inner";
+  const [scope, setScope] = useState<string>("global");
+  const activeScope = isInner && scope !== "global" && providersInUse.includes(scope) ? scope : "global";
+  const override = isInner && activeScope !== "global" ? settings.innerCardBackgrounds?.[activeScope] : undefined;
+  const cfg = isInner
+    ? (activeScope === "global" ? resolveInnerCardBackground(settings) : (override ?? resolveInnerCardBackground(settings)))
+    : resolveCardBackground(settings);
   const [urlText, setUrlText] = useState(cfg.imageUrl ?? "");
   useEffect(() => { setUrlText(cfg.imageUrl ?? ""); }, [cfg.imageUrl]);
+  const writeCfg = (next: CardBackgroundConfig) => {
+    if (!isInner) { onChange({ cardBackground: next }); return; }
+    if (activeScope === "global") { onChange({ innerCardBackground: next }); return; }
+    onChange({ innerCardBackgrounds: { ...(settings.innerCardBackgrounds ?? {}), [activeScope]: next } });
+  };
   const change = (next: Partial<CardBackgroundConfig>) => {
     const merged: CardBackgroundConfig = { ...cfg, ...next };
-    onChange({ cardBackground: merged });
+    // 从「跟随全局」开始自定义时，保留继承到的完整配置
+    writeCfg(merged);
   };
   const reset = () => {
-    onChange({ cardBackground: { kind: "default" } });
+    if (!isInner) { onChange({ cardBackground: { kind: "default" } }); return; }
+    if (activeScope === "global") { onChange({ innerCardBackground: { kind: "default" } }); return; }
+    const next = { ...(settings.innerCardBackgrounds ?? {}) };
+    delete next[activeScope];
+    onChange({ innerCardBackgrounds: next });
   };
   const pluginPresets = plugins.filter((p) => p.enabled && !p.error).flatMap((p) => p.cardBackgrounds.map((b) => ({ ...b, pluginName: p.name })));
   const applyPreset = (preset: CardBackgroundConfig) => {
     const next: CardBackgroundConfig = { ...preset, colors: preset.colors ? [...preset.colors] : undefined };
-    onChange({ cardBackground: next });
+    writeCfg(next);
   };
   const isDefault = cfg.kind === "default";
+  const isInherited = isInner && activeScope !== "global" && !override;
+  const kinds = CARD_BG_KINDS.filter((k) => isInner || k.value !== "blur");
+  const presets = isInner ? [...INNER_BG_PRESETS, ...CARD_BG_PRESETS] : CARD_BG_PRESETS;
   const setColor = (index: number, value: string) => {
     const colors = [...(cfg.colors ?? [])];
     while (colors.length < 4) colors.push(["#F4F1EA", "#C7F24E", "#FF6B3D", "#17160F"][colors.length]);
@@ -535,12 +588,23 @@ function BackgroundEditor({ settings, plugins, onChange }: {
   };
   return (
     <div className="bg-editor">
+      {isInner && providersInUse.length > 0 && (
+        <div className="bg-scope-row">
+          <span className="bg-preset-label">作用范围</span>
+          <Select
+            value={activeScope}
+            onChange={(v) => setScope(v)}
+            options={[{ value: "global", label: "全局默认（全部内部卡片）" }, ...providersInUse.map((id) => ({ value: id, label: `仅 ${getProvider(id).name}` }))]}
+          />
+          {activeScope !== "global" && <span className="bg-scope-hint">{isInherited ? "当前跟随全局主题，任意修改后会保存为该服务商专属主题" : "已为该服务商设置专属主题"}</span>}
+        </div>
+      )}
       <div className="bg-preview-row">
         <CardBackgroundPreview config={cfg} />
         <div className="bg-preview-side">
-          <p className="bg-preview-hint">背景铺满整个软件底层，颜色会自动柔化变淡；各账户卡片保持干净的纸张底色，不再单独涂色，保证文字清晰。</p>
+          <p className="bg-preview-hint">{isInner ? "作用于首页总余额主卡、套餐额度卡片与账户页卡片；可选择颜色主题，或只加一层毛玻璃模糊背景，文字会自动适配明暗。" : "背景铺满整个软件底层，颜色会自动柔化变淡；各账户卡片保持干净的纸张底色，不再单独涂色，保证文字清晰。"}</p>
           <div className="bg-kind-pills">
-            {CARD_BG_KINDS.map((k) => (
+            {kinds.map((k) => (
               <button key={k.value} type="button" className={`bg-kind-pill ${cfg.kind === k.value ? "is-active" : ""}`} onClick={() => change({ kind: k.value })}>{k.label}</button>
             ))}
           </div>
@@ -550,9 +614,9 @@ function BackgroundEditor({ settings, plugins, onChange }: {
       <div className="bg-presets">
         <span className="bg-preset-label">预设</span>
         <div className="bg-preset-chips">
-          {CARD_BG_PRESETS.map((p) => (
+          {presets.map((p) => (
             <button key={p.id} type="button" className="bg-preset-chip" title={p.name} onClick={() => applyPreset(p.config)}>
-              <span className="bg-preset-swatch" style={p.config.kind === "solid" ? { background: p.config.from } : { background: `linear-gradient(135deg, ${(p.config.colors ?? [p.config.from, p.config.via, p.config.to]).filter(Boolean).join(", ")})` }} />
+              <span className="bg-preset-swatch" style={p.config.kind === "solid" ? { background: p.config.from } : p.config.kind === "blur" ? { background: `color-mix(in srgb, ${p.config.from ?? "#fff"} ${Math.round((p.config.opacity ?? 0.5) * 100)}%, transparent)` } : { background: `linear-gradient(135deg, ${(p.config.colors ?? [p.config.from, p.config.via, p.config.to]).filter(Boolean).join(", ")})` }} />
               {p.name}
             </button>
           ))}
@@ -569,6 +633,12 @@ function BackgroundEditor({ settings, plugins, onChange }: {
         <div className="bg-controls">
           {cfg.kind === "solid" && (
             <label className="bg-color-line"><span>纯色</span><input type="color" value={cfg.from ?? "#F4F1EA"} onChange={(e) => change({ from: e.target.value })} /></label>
+          )}
+          {cfg.kind === "blur" && (
+            <>
+              <label className="bg-color-line"><span>模糊底色</span><input type="color" value={cfg.from ?? "#FFFFFF"} onChange={(e) => change({ from: e.target.value })} /></label>
+              <label className="bg-range-line"><span>底色浓度 <em>{Math.round((cfg.opacity ?? 0.5) * 100)}%</em></span><input type="range" min={0.05} max={0.9} step={0.05} value={cfg.opacity ?? 0.5} onChange={(e) => change({ opacity: Number(e.target.value) })} className="range" /></label>
+            </>
           )}
           {(cfg.kind === "gradient" || cfg.kind === "animated" || cfg.kind === "sand") && (
             <>
@@ -615,13 +685,113 @@ function BackgroundEditor({ settings, plugins, onChange }: {
         </div>
       )}
       <div className="bg-editor-foot">
-        <span>{isDefault ? "当前使用默认纸张背景" : "已应用到整个软件背景，卡片不单独着色"}</span>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={isDefault} onClick={reset}><RotateCcw size={13} /> 恢复默认</button>
+        <span>{isInner
+          ? (activeScope === "global"
+            ? (isDefault ? "当前使用默认卡片样式" : "已应用到全部内部卡片")
+            : (isInherited ? "当前服务商跟随全局主题" : "当前服务商使用独立卡片主题"))
+          : (isDefault ? "当前使用默认纸张背景" : "已应用到整个软件背景，卡片不单独着色")}</span>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={isInner && activeScope !== "global" ? !override : isDefault} onClick={reset}><RotateCcw size={13} /> {isInner && activeScope !== "global" ? "跟随全局默认" : "恢复默认"}</button>
       </div>
     </div>
   );
 }
 
+type ShowOffDraft = {
+  balanceAmount: string; planName: string; tokenPlanPct: string;
+  tokenPlanRemainingCredits: string; tokenPlanTotalCredits: string; quotaRemainingPct: string;
+};
+
+function draftFromSettings(settings: Settings): Record<string, ShowOffDraft> {
+  const out: Record<string, ShowOffDraft> = {};
+  for (const [id, o] of Object.entries(settings.showOff?.accounts ?? {})) {
+    out[id] = {
+      balanceAmount: o.balanceAmount !== undefined ? String(o.balanceAmount) : "",
+      planName: o.planName ?? "",
+      tokenPlanPct: o.tokenPlanPct !== undefined ? String(o.tokenPlanPct) : "",
+      tokenPlanRemainingCredits: o.tokenPlanRemainingCredits !== undefined ? String(o.tokenPlanRemainingCredits) : "",
+      tokenPlanTotalCredits: o.tokenPlanTotalCredits !== undefined ? String(o.tokenPlanTotalCredits) : "",
+      quotaRemainingPct: o.quotaRemainingPct !== undefined ? String(o.quotaRemainingPct) : "",
+    };
+  }
+  return out;
+}
+
+const EMPTY_DRAFT: ShowOffDraft = { balanceAmount: "", planName: "", tokenPlanPct: "", tokenPlanRemainingCredits: "", tokenPlanTotalCredits: "", quotaRemainingPct: "" };
+
+function ShowOffEditor({ settings, connections }: { settings: Settings; connections: ConnectionView[] }) {
+  const { saveSettings, toast } = useApp();
+  const [draft, setDraft] = useState<Record<string, ShowOffDraft>>(() => draftFromSettings(settings));
+  useEffect(() => { setDraft(draftFromSettings(settings)); }, [settings.showOff]);
+  const get = (id: string) => draft[id] ?? EMPTY_DRAFT;
+  const setField = (id: string, key: keyof ShowOffDraft, value: string) => {
+    setDraft((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY_DRAFT), [key]: value } }));
+  };
+  const num = (v: string): number | undefined => {
+    const t = v.trim();
+    if (!t) return undefined;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const save = async () => {
+    const accounts: NonNullable<Settings["showOff"]>["accounts"] = {};
+    for (const [id, d] of Object.entries(draft)) {
+      const item: (typeof accounts)[string] = {};
+      const bal = num(d.balanceAmount);
+      if (bal !== undefined) item.balanceAmount = bal;
+      if (d.planName.trim()) item.planName = d.planName.trim();
+      const tpPct = num(d.tokenPlanPct);
+      if (tpPct !== undefined) item.tokenPlanPct = Math.min(100, Math.max(0, tpPct));
+      const rem = num(d.tokenPlanRemainingCredits);
+      if (rem !== undefined) item.tokenPlanRemainingCredits = Math.max(0, rem);
+      const total = num(d.tokenPlanTotalCredits);
+      if (total !== undefined) item.tokenPlanTotalCredits = Math.max(0, total);
+      const qPct = num(d.quotaRemainingPct);
+      if (qPct !== undefined) item.quotaRemainingPct = Math.min(100, Math.max(0, qPct));
+      if (Object.keys(item).length) accounts[id] = item;
+    }
+    await saveSettings({ showOff: { accounts } });
+    toast("装B模式自定义数值已保存", "success");
+  };
+  const clearAll = async () => {
+    setDraft({});
+    await saveSettings({ showOff: { accounts: {} } });
+    toast("已清空全部自定义数值", "success");
+  };
+  if (connections.length === 0) return <p className="showoff-empty">还没有连接账户。先添加一个账户，再回来设置它的展示数值。</p>;
+  return (
+    <div className="showoff-editor">
+      <p className="showoff-hint">只改变本机界面、桌面浮窗与手机小组件里显示的数值，不会改动真实账户、同步结果与历史记录；留空表示使用真实数值。填写 Token Plan 剩余百分比后，该账户会显示为 Token Plan 卡片。</p>
+      <div className="showoff-list">
+        {connections.map((c) => {
+          const d = get(c.id);
+          const p = getProvider(c.providerId);
+          return (
+            <div key={c.id} className="showoff-row">
+              <div className="showoff-row-head">
+                <ProviderMark providerId={c.providerId} size={26} rounded={8} />
+                <strong>{c.label}</strong>
+                <span>{p.name}</span>
+                <button type="button" className="link-btn" onClick={() => setDraft((prev) => ({ ...prev, [c.id]: { ...EMPTY_DRAFT } }))}>清除该账户</button>
+              </div>
+              <div className="showoff-grid">
+                <Field label="显示余额"><input className="input" inputMode="decimal" placeholder="真实余额" value={d.balanceAmount} onChange={(e) => setField(c.id, "balanceAmount", e.target.value)} /></Field>
+                <Field label="套餐 / Token Plan 名称"><input className="input" placeholder="例如 个人版 · Lite" value={d.planName} onChange={(e) => setField(c.id, "planName", e.target.value)} /></Field>
+                <Field label="Token Plan 剩余 %"><input className="input" inputMode="decimal" placeholder="0 - 100" value={d.tokenPlanPct} onChange={(e) => setField(c.id, "tokenPlanPct", e.target.value)} /></Field>
+                <Field label="Token Plan 剩余 Credits"><input className="input" inputMode="decimal" placeholder="例如 18891" value={d.tokenPlanRemainingCredits} onChange={(e) => setField(c.id, "tokenPlanRemainingCredits", e.target.value)} /></Field>
+                <Field label="Token Plan 总 Credits"><input className="input" inputMode="decimal" placeholder="例如 20000" value={d.tokenPlanTotalCredits} onChange={(e) => setField(c.id, "tokenPlanTotalCredits", e.target.value)} /></Field>
+                <Field label="额度窗口剩余 %"><input className="input" inputMode="decimal" placeholder="0 - 100" value={d.quotaRemainingPct} onChange={(e) => setField(c.id, "quotaRemainingPct", e.target.value)} /></Field>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="showoff-foot">
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void clearAll()}><RotateCcw size={13} /> 清空全部自定义</button>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => void save()}><Save size={13} /> 保存自定义数值</button>
+      </div>
+    </div>
+  );
+}
 function Select({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[] }) {
   return (
     <div className="select-wrap">

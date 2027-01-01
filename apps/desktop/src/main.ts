@@ -506,6 +506,7 @@ function checkNotifications(view: AppDataView): void {
       const enabled = a.id.startsWith("low_") ? view.settings.notifications.lowBalance
         : a.id.startsWith("reset_") ? view.settings.notifications.reset
         : a.id.startsWith("q_") ? view.settings.notifications.quota80
+        : a.id.startsWith("tp_") ? view.settings.notifications.tokenPlan !== false
         : false;
       if (!enabled) continue;
       const last = notifiedAlerts.get(a.id) ?? 0;

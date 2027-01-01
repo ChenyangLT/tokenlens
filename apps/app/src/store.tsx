@@ -10,7 +10,7 @@ import type {
 } from "@tokenlens/core";
 import { getBackend } from "./backend";
 import {
-  allQuotas, computeOverview, formatMoney, getProvider, registerProviderDefinitions, toCny, worstQuota,
+  allQuotas, applyShowOffView, computeOverview, formatMoney, getProvider, registerProviderDefinitions, toCny, worstQuota,
 } from "@tokenlens/core";
 import { canUseMobileWidget, updateMobileWidget, type MobileWidgetPayload } from "./mobileWidget";
 
@@ -81,7 +81,9 @@ export function useApp(): AppContextValue {
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const backend = useMemo(() => getBackend(), []);
-  const [data, setData] = useState<AppDataView | null>(null);
+  const [rawData, setRawData] = useState<AppDataView | null>(null);
+  // 装B模式只覆盖展示层数据（所有页面 / 浮窗 / 手机小组件统一生效），真实账户数据保持不变
+  const data = useMemo(() => (rawData?.settings.showOffMode ? applyShowOffView(rawData) : rawData), [rawData]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshingIds, setRefreshingIds] = useState<Set<string>>(new Set());
@@ -121,12 +123,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     backend.load().then((d) => {
       if (!alive) return;
       registerProviderDefinitions(d.providers ?? []);
-      setData(d);
+      setRawData(d);
     }).catch((e) => {
       if (!alive) return;
       toast("读取本地数据失败：" + (e?.message ?? e), "error");
     }).finally(() => { if (alive) setLoading(false); });
-    const off = backend.onUpdate?.((d) => { registerProviderDefinitions(d.providers ?? []); setData(d); });
+    const off = backend.onUpdate?.((d) => { registerProviderDefinitions(d.providers ?? []); setRawData(d); });
     return () => { alive = false; off?.(); };
   }, [backend, toast]);
 
@@ -183,7 +185,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     try {
       const next = await backend.refresh(ids);
-      setData(next);
+      setRawData(next);
       if (ids && ids.length === 1) {
         const c = next.connections.find((x) => x.id === ids[0]);
         if (c?.lastError) toast(c.lastError, "error");
@@ -212,7 +214,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveSettings = useCallback(async (patch: Partial<Settings>) => {
     try {
       const next = await backend.saveSettings(patch);
-      setData(next);
+      setRawData(next);
     } catch (e: any) {
       toast(e?.message ?? "保存设置失败", "error");
     }
@@ -220,7 +222,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addConnection = useCallback(async (input: ConnectionInput) => {
     const next = await backend.addConnection(input);
-    setData(next);
+    setRawData(next);
     if (next.demo) {
       toast("连接已保存", "success");
     } else {
@@ -232,7 +234,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateConnection = useCallback(async (id: string, patch: ConnectionPatch) => {
     const next = await backend.updateConnection(id, patch);
-    setData(next);
+    setRawData(next);
     const c = next.connections.find((x) => x.id === id);
     if (c?.lastError) toast(c.lastError, "warning");
     else toast("已保存", "success");
@@ -240,7 +242,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const removeConnection = useCallback(async (id: string) => {
     const next = await backend.removeConnection(id);
-    setData(next);
+    setRawData(next);
     toast("连接已移除", "success");
   }, [backend, toast]);
 
@@ -248,7 +250,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setDemoBusy(true);
     try {
       const next = await backend.importDemo();
-      setData(next);
+      setRawData(next);
       setTab("overview");
       toast("演示数据已就绪，所有数据均为虚构示例", "success");
     } catch (e: any) {
@@ -260,7 +262,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearAll = useCallback(async () => {
     const next = await backend.clearAll();
-    setData(next);
+    setRawData(next);
     setDetailId(null);
     setTab("overview");
     toast("已清空全部本地数据", "success");
@@ -272,11 +274,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const importVault = useCallback(async (json: string) => {
     const next = await backend.importVault!(json);
-    setData(next);
+    setRawData(next);
     toast("备份已导入，正在刷新连接…", "success");
     try {
       const refreshed = await backend.refresh();
-      setData(refreshed);
+      setRawData(refreshed);
     } catch { /* individual errors are captured in connection.lastError */ }
   }, [backend, toast]);
 
@@ -284,7 +286,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setFxRefreshing(true);
     try {
       const next = await backend.refreshFx!();
-      setData(next);
+      setRawData(next);
       toast("汇率已更新", "success");
     } catch (e: any) {
       toast(e?.message ?? "汇率更新失败", "error");
@@ -297,7 +299,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!backend.refreshRadar) return;
     try {
       const next = await backend.refreshRadar();
-      setData(next);
+      setRawData(next);
       if (!silent) {
         if (next.radar?.error) toast("重置雷达刷新失败：" + next.radar.error, "warning");
         else toast("Tibo 重置雷达已更新", "success");
@@ -320,7 +322,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const importDiscovered = useCallback(async (items: DiscoveredCredential[]) => {
     if (!backend.importDiscovered) return;
     const next = await backend.importDiscovered(items);
-    setData(next);
+    setRawData(next);
     toast(`已导入 ${items.length} 个本机登录`, "success");
   }, [backend, toast]);
 
@@ -398,7 +400,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     data, backend, loading, refreshing, refreshingIds, fxRefreshing, tab, setTab,
     toast, toasts, dismissToast, confirm, confirmState, setConfirmState,
     refresh, saveSettings, addConnection, updateConnection, removeConnection,
-    importDemo, clearAll, exportVault, importVault, refreshFx, refreshRadar, applyData: setData, discover, importDiscovered,
+    importDemo, clearAll, exportVault, importVault, refreshFx, refreshRadar, applyData: setRawData, discover, importDiscovered,
     copilotStart, copilotPoll, addOpen, setAddOpen, addPreset, openAdd, detailId, openDetail, closeDetail, demoBusy,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

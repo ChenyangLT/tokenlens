@@ -58,7 +58,7 @@ function createDesktopBackend(): Backend {
       minimize: () => bridge.windowControls.minimize(),
     },
     info: {
-      version: bridge.versions?.app ?? "0.3.2",
+      version: bridge.versions?.app ?? "0.3.3",
       platform: bridge.platform,
       encryption: "os",
     },

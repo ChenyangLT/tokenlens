@@ -12,6 +12,8 @@ import {
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { Bar, CountUp, EmptyState, PageHead, ProviderMark, Ring, SectionHead, Segmented, Tag, TrendChart, useNow } from "../components/ui";
+import { TokenUsageChart } from "../components/TokenUsageChart";
+import { InnerSurface, backgroundTextDark, resolveInnerCardBackground } from "../components/CardBackground";
 
 export function useOverviewData() {
   const { data } = useApp();
@@ -119,6 +121,15 @@ export default function Overview() {
   const spendSnap = spendConn ? effectiveSnapshot(spendConn) : undefined;
   const spendTp = spendSnap?.tokenPlan;
   const spendTpPct = spendTp ? (spendTp.remainingPct ?? (spendTp.usedPct !== undefined ? 100 - spendTp.usedPct : undefined)) : undefined;
+  // Token Plan 平台（如千问）的花费接口只返回 Tokens 用量：选中平台且没有金额消耗时，改展示与详情页一致的 Tokens 柱状图
+  const spendTokenDays = spendTp?.dailyUsage ?? [];
+  const tokenChartMode = activeSpendProvider !== "all" && periodSpend === 0 && spendTokenDays.length > 0;
+  const tokenChartTotal = spendTokenDays.reduce((a, d) => a + (d.total ?? 0), 0);
+  const tokenChartMax = spendTokenDays.reduce((a, d) => Math.max(a, d.total ?? 0), 0);
+  const tokenChartAvg = spendTokenDays.length ? tokenChartTotal / spendTokenDays.length : 0;
+  const spendDesc = tokenChartMode
+    ? `${activeSpendName} · 近 ${spendTokenDays.length} 天共 ${formatNumber(tokenChartTotal)} Tokens · 日均 ${formatNumber(tokenChartAvg)}`
+    : `${activeSpendProvider === "all" ? "" : activeSpendName + " · "}近 ${chartDays} 天共 ${cnyFmt(periodSpend)} · 日均 ${cnyFmt(periodSpend / chartDays)}`;
   const todaySeries = series[series.length - 1];
   const yesterdaySeries = series[series.length - 2];
   const todayDelta = todaySeries && yesterdaySeries && yesterdaySeries.spendCny > 0
@@ -133,12 +144,15 @@ export default function Overview() {
   const topTotal = topProviders.reduce((a, b) => a + b.balanceCny, 0);
 
   const hourly = greeting(now);
+  const heroCfg = resolveInnerCardBackground(settings);
+  const heroCustom = heroCfg.kind !== "default";
+  const heroDarkText = heroCustom && backgroundTextDark(heroCfg);
   return (
     <div className="page overview-page">
       <PageHead
         eyebrow={`${new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })} · ${overview.monthLabel}`}
         title={`${hourly}，你的 AI 额度还好吗？`}
-        desc={connections.length ? `已为你汇总 ${overview.activeCount} 个启用中的账户${data?.demo ? " · 当前是演示数据" : ""}` : "连接账号后，余额和额度会自动出现在这里"}
+        desc={connections.length ? `已为你汇总 ${overview.activeCount} 个启用中的账户${data?.demo ? " · 当前是演示数据" : ""}${settings.showOffMode ? " · 展示自定义数值（装B模式）" : ""}` : "连接账号后，余额和额度会自动出现在这里"}
         actions={
           <>
             <button className="btn btn-ghost" onClick={() => void refresh()} disabled={refreshing}>
@@ -152,7 +166,7 @@ export default function Overview() {
       />
 
       <section className="hero-grid enter-stagger">
-        <div className="hero-card">
+        <InnerSurface as="div" className="hero-card" config={heroCfg}>
           <div className="hero-deco hero-deco-a" aria-hidden="true" />
           <div className="hero-deco hero-deco-b" aria-hidden="true" />
           <div className="hero-main">
@@ -172,7 +186,7 @@ export default function Overview() {
           </div>
           <div className="hero-side">
             <div className="hero-health">
-              <Ring value={overview.health.score} size={126} stroke={10} color="#C7F24E" track="rgba(255,255,255,.12)">
+              <Ring value={overview.health.score} size={126} stroke={10} color={heroDarkText ? "#5F8A00" : "#C7F24E"} track={heroDarkText ? "rgba(23,22,15,.12)" : "rgba(255,255,255,.12)"}>
                 <strong className="hero-ring-score">{overview.health.score}</strong>
                 <span>健康分</span>
               </Ring>
@@ -182,13 +196,15 @@ export default function Overview() {
               </div>
             </div>
             <div className="hero-quick">
-              {overview.lowBalanceCount > 0 && <Tag tone="orange">{overview.lowBalanceCount} 个低余额</Tag>}
+              {overview.lowBalanceCount > 0 && <Tag tone="orange">{overview.lowBalanceCount} 个充值余额偏低</Tag>}
+              {overview.tokenPlanLowCount > 0 && <Tag tone="orange">{overview.tokenPlanLowCount} 个 Token Plan 偏低</Tag>}
               {overview.quotaRiskCount > 0 && <Tag tone="danger">{overview.quotaRiskCount} 个额度告急</Tag>}
-              {overview.lowBalanceCount === 0 && overview.quotaRiskCount === 0 && <Tag tone="green">没有紧急提醒</Tag>}
+              {overview.lowBalanceCount === 0 && overview.tokenPlanLowCount === 0 && overview.quotaRiskCount === 0 && <Tag tone="green">没有紧急提醒</Tag>}
               {data?.demo && <Tag tone="ink">演示模式</Tag>}
+              {settings.showOffMode && <Tag tone="ink">装B模式</Tag>}
             </div>
           </div>
-        </div>
+        </InnerSurface>
       </section>
 
       <section className="block enter token-plan-block">
@@ -220,9 +236,11 @@ export default function Overview() {
               const pct = tp ? (tp.remainingPct ?? (tp.totalCredits && tp.remainingCredits !== undefined ? (tp.remainingCredits / tp.totalCredits) * 100 : 0)) : 0;
               if (tp) {
                 return (
-                  <button
+                  <InnerSurface
+                    as="button"
                     key={c.id}
                     className="overview-tp-card"
+                    config={resolveInnerCardBackground(settings, c.providerId)}
                     onClick={() => openDetail(c.id)}
                   >
                     <div className="otp-head">
@@ -247,7 +265,7 @@ export default function Overview() {
                       <span>{tp.autoRenew ? "自动续费" : "不自动续费"}</span>
                       {tp.endAt && <span>到期 {formatDate(tp.endAt)}</span>}
                     </div>
-                  </button>
+                  </InnerSurface>
                 );
               }
               const remPct = worst ? Math.max(0, Math.min(100, 100 - worst.usedPct)) : undefined;
@@ -256,7 +274,7 @@ export default function Overview() {
               const planTitle = plan?.name ?? (worst ? `${p.name} · 额度` : bal ? `${p.name} · 按量计费` : `${p.name} · Token Plan`);
               const empty = !snap && !plan && !worst && !bal;
               return (
-                <button key={c.id} className={`overview-tp-card ${empty ? "otp-card-none" : ""}`} onClick={() => openDetail(c.id)}>
+                <InnerSurface key={c.id} as="button" config={resolveInnerCardBackground(settings, c.providerId)} className={`overview-tp-card ${empty ? "otp-card-none" : ""}`} onClick={() => openDetail(c.id)}>
                   <div className="otp-head">
                     <ProviderMark providerId={c.providerId} size={38} rounded={12} />
                     <div className="otp-title">
@@ -313,7 +331,7 @@ export default function Overview() {
                     {plan?.source === "manual" && <span>手动记录</span>}
                     {empty && <span>{c.lastError ? `同步失败：${c.lastError}` : "未购买套餐，或尚未读取到余额与额度"}</span>}
                   </div>
-                </button>
+                </InnerSurface>
               );
             })}
           </div>
@@ -505,7 +523,7 @@ export default function Overview() {
         <section className="card chart-card enter">
           <SectionHead
             title="花费节奏"
-            desc={`${activeSpendProvider === "all" ? "" : activeSpendName + " · "}近 ${chartDays} 天共 ${cnyFmt(periodSpend)} · 日均 ${cnyFmt(periodSpend / chartDays)}`}
+            desc={spendDesc}
             action={
               <div className="chart-head-actions">
                 <div className="select-wrap">
@@ -514,7 +532,7 @@ export default function Overview() {
                     {spendPlatforms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
-                <Segmented size="sm" value={String(chartDays)} onChange={(v) => setChartDays(Number(v) as 7 | 14 | 30)} options={[{ value: "7", label: "7 天" }, { value: "14", label: "14 天" }, { value: "30", label: "30 天" }]} />
+                {!tokenChartMode && <Segmented size="sm" value={String(chartDays)} onChange={(v) => setChartDays(Number(v) as 7 | 14 | 30)} options={[{ value: "7", label: "7 天" }, { value: "14", label: "14 天" }, { value: "30", label: "30 天" }]} />}
               </div>
             }
           />
@@ -533,8 +551,8 @@ export default function Overview() {
                 )}
               </div>
               <div className="spend-kv">
-                <span>近 {chartDays} 天 Tokens</span>
-                <strong>{settings.hideAmounts ? "••••" : formatNumber(periodTokens)}</strong>
+                <span>近 {tokenChartMode ? spendTokenDays.length : chartDays} 天 Tokens</span>
+                <strong>{settings.hideAmounts ? "••••" : formatNumber(tokenChartMode ? tokenChartTotal : periodTokens)}</strong>
               </div>
               {spendTp?.endAt && (
                 <div className="spend-kv">
@@ -544,12 +562,27 @@ export default function Overview() {
               )}
             </div>
           )}
-          <TrendChart series={spendSeries} height={220} format={(n) => formatMoney(n, "CNY", { hide: settings.hideAmounts })} />
-          <div className="chart-foot">
-            <div><span>近 {chartDays} 天总计</span><strong>{cnyFmt(periodSpend)}</strong></div>
-            <div><span>本月至今</span><strong>{cnyFmt(spendMonthToDate)}</strong></div>
-            <div><span>预计月末</span><strong>{cnyFmt((() => { const days = new Date().getDate(); return days > 0 ? (spendMonthToDate / days) * new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() : 0; })())}</strong></div>
-          </div>
+          {tokenChartMode ? (
+            <>
+              <div className="spend-token-chart">
+                <TokenUsageChart daily={spendTokenDays} />
+              </div>
+              <div className="chart-foot">
+                <div><span>近 {spendTokenDays.length} 天总计</span><strong>{formatNumber(tokenChartTotal)}</strong></div>
+                <div><span>日均 Tokens</span><strong>{formatNumber(tokenChartAvg)}</strong></div>
+                <div><span>单日最高</span><strong>{formatNumber(tokenChartMax)}</strong></div>
+              </div>
+            </>
+          ) : (
+            <>
+              <TrendChart series={spendSeries} height={220} format={(n) => formatMoney(n, "CNY", { hide: settings.hideAmounts })} />
+              <div className="chart-foot">
+                <div><span>近 {chartDays} 天总计</span><strong>{cnyFmt(periodSpend)}</strong></div>
+                <div><span>本月至今</span><strong>{cnyFmt(spendMonthToDate)}</strong></div>
+                <div><span>预计月末</span><strong>{cnyFmt((() => { const days = new Date().getDate(); return days > 0 ? (spendMonthToDate / days) * new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() : 0; })())}</strong></div>
+              </div>
+            </>
+          )}
         </section>
 
         <section className="card enter">

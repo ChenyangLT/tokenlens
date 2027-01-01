@@ -3,6 +3,7 @@ export * from "./format";
 export * from "./analytics";
 export * from "./http";
 export * from "./defaults";
+export * from "./showoff";
 export * from "./providers/definitions";
 export { refreshConnection, startGitHubDeviceFlow, pollGitHubDeviceFlow } from "./providers/adapters";
 export type { AdapterContext } from "./providers/adapters";

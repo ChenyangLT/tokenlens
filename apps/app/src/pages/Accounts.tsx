@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from "react";
-import { allQuotas, effectiveAlerts, effectiveSnapshot, formatDate, formatMoney, formatNumber, formatPct, getProvider, isManualProvider, peakStatusFor, relativeTime, resolvePlan, supportsTokenPlan, toCny, worstQuota, type ConnectionView } from "@tokenlens/core";
+import { allQuotas, effectiveAlerts, effectiveSnapshot, formatDate, formatMoney, formatNumber, formatPct, getProvider, isManualProvider, peakStatusFor, relativeTime, resolvePlan, supportsTokenPlan, toCny, tokenPlanRemainingPct, worstQuota, type ConnectionView } from "@tokenlens/core";
 import {
   AlertCircle, BellOff, ChevronRight, CirclePause, CirclePlay, Clock, Edit3, Eye, EyeOff, Flame, MoreHorizontal, Plus, RefreshCw, Search, Sparkles, Trash2, Wallet, Zap, X,
 } from "lucide-react";
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { ActionMenu, BalanceText, Bar, Dot, EmptyState, PageHead, ProviderMark, QuotaMini, Segmented, Spinner, Tag, useNow } from "../components/ui";
+import { InnerSurface, resolveInnerCardBackground } from "../components/CardBackground";
 
 function countdown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "即将切换";
@@ -47,6 +48,11 @@ export default function Accounts() {
   const bjNow = new Date(now.getTime() + 8 * 3600_000);
   const dayPct = Math.max(0, Math.min(100, ((bjNow.getUTCHours() * 60 + bjNow.getUTCMinutes()) / 1440) * 100));
 
+  const tpLowRisk = (c: ConnectionView) => {
+    const effA = effectiveAlerts(c, settings);
+    const pct = tokenPlanRemainingPct(c);
+    return Boolean(c.snapshot?.tokenPlan) && !effA.muted && effA.tokenPlanLowPct !== null && pct !== undefined && pct <= effA.tokenPlanLowPct;
+  };
   const counts = useMemo(() => {
     const base = { all: connections.length, attention: 0, api: 0, quota: 0, sub: 0 };
     for (const c of connections) {
@@ -56,7 +62,7 @@ export default function Accounts() {
       const effA = effectiveAlerts(c, settings);
       const low = c.snapshot?.balance && effA.lowBalanceCny !== null && !effA.muted ? toCny(c.snapshot.balance, settings.fxUSDCNY) < effA.lowBalanceCny : false;
       const quotaRisk = worst && effA.quotaWarnPct !== null && !effA.muted && worst.usedPct >= Math.max(effA.quotaWarnPct, 75);
-      if (c.lastError || low || quotaRisk) base.attention += 1;
+      if (c.lastError || low || quotaRisk || tpLowRisk(c)) base.attention += 1;
     }
     return base;
   }, [connections, settings]);
@@ -72,7 +78,7 @@ export default function Accounts() {
         const effA = effectiveAlerts(c, settings);
         const low = c.snapshot?.balance && effA.lowBalanceCny !== null && !effA.muted ? toCny(c.snapshot.balance, settings.fxUSDCNY) < effA.lowBalanceCny : false;
         const quotaRisk = worst && effA.quotaWarnPct !== null && !effA.muted && worst.usedPct >= Math.max(effA.quotaWarnPct, 75);
-        return Boolean(c.lastError) || low || Boolean(quotaRisk);
+        return Boolean(c.lastError) || low || Boolean(quotaRisk) || tpLowRisk(c);
       }
       return accountType(c) === filter;
     });
@@ -162,7 +168,7 @@ export default function Accounts() {
             const tp = snap?.tokenPlan;
             const tpPct = tp?.remainingPct ?? (tp?.usedPct !== undefined ? 100 - tp.usedPct : undefined);
             return (
-              <article key={c.id} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""} ${tp ? "has-tokenplan" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
+              <InnerSurface key={c.id} as="article" config={resolveInnerCardBackground(settings, c.providerId)} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""} ${tp ? "has-tokenplan" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
                 <div className="acc-head">
                   <ProviderMark providerId={c.providerId} size={44} rounded={14} muted={!c.enabled} />
                   <div className="acc-title">
@@ -173,6 +179,7 @@ export default function Accounts() {
                       {peak && <Tag tone={peak.inPeak ? "orange" : "green"}>{peak.inPeak ? <><Flame size={11} /> 高峰</> : "谷时"}</Tag>}
                       {effA.muted && <Tag tone="neutral"><BellOff size={11} /> 已静音</Tag>}
                       {data?.demo && <Tag tone="neutral">演示</Tag>}
+                      {settings.showOffMode && <Tag tone="orange">装B</Tag>}
                     </div>
                     <span>{plan?.name ?? p.name}{c.enabled ? "" : " · 已暂停"}{manual ? " · 手动记录" : c.hasSecret ? "" : " · 缺少密钥"}</span>
                   </div>
@@ -299,7 +306,7 @@ export default function Accounts() {
                   )}
                 </button>
 
-                {!tp && (plan || quotas.length > 0) && (
+                {!tp && (quotas.some((q) => !q.unlimited) || plan?.price !== undefined || (plan && !snap?.balance)) && (
                   <div className="acc-plan-summary">
                     {!snap?.balance && (
                       <div className="acc-plan-row"><span>账户余额</span><b>—</b></div>
@@ -346,7 +353,7 @@ export default function Accounts() {
                     <button className="btn btn-ghost btn-sm" onClick={() => openDetail(c.id)}>详情 <ChevronRight size={14} /></button>
                   </div>
                 </div>
-              </article>
+              </InnerSurface>
             );
           })}
         </div>

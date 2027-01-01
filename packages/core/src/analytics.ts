@@ -24,6 +24,7 @@ export interface Overview {
   totalCount: number;
   errorCount: number;
   lowBalanceCount: number;
+  tokenPlanLowCount: number;
   quotaRiskCount: number;
   health: HealthBreakdown;
   runwayMonths: number | null;
@@ -58,6 +59,15 @@ export function monthlySubscriptionCny(record: ConnectionRecord, fx: number): nu
 
 export function allQuotas(record: ConnectionRecord): QuotaWindow[] {
   return record.snapshot?.quotas ?? [];
+}
+
+/** Token Plan 当前剩余百分比（优先接口返回值，其次由已用百分比反推）。 */
+export function tokenPlanRemainingPct(record: ConnectionRecord): number | undefined {
+  const tp = record.snapshot?.tokenPlan;
+  if (!tp) return undefined;
+  const pct = tp.remainingPct ?? (tp.usedPct !== undefined ? 100 - tp.usedPct : undefined);
+  if (pct === undefined || !Number.isFinite(pct)) return undefined;
+  return Math.max(0, Math.min(100, pct));
 }
 
 export function worstQuota(record: ConnectionRecord): QuotaWindow | undefined {
@@ -103,6 +113,8 @@ export function computeHealth(connections: ConnectionRecord[], settings: Setting
 export interface EffectiveAlert {
   muted: boolean;
   lowBalanceCny: number | null;
+  /** Token Plan 剩余百分比提醒阈值（剩余 <= 此值触发）；null 表示关闭 */
+  tokenPlanLowPct: number | null;
   quotaWarnPct: number | null;
   resetBeforeMinutes: number | null;
 }
@@ -118,9 +130,12 @@ export function effectiveAlerts(c: ConnectionRecord, settings: Settings): Effect
   let quotaWarnPct: number | null = settings.alertThresholdPct > 0 ? Math.min(100, Math.max(1, settings.alertThresholdPct)) : null;
   if (o?.quotaWarnPct === null) quotaWarnPct = null;
   else if (typeof o?.quotaWarnPct === "number") quotaWarnPct = o.quotaWarnPct > 0 ? Math.min(100, Math.max(1, o.quotaWarnPct)) : null;
+  let tokenPlanLowPct: number | null = settings.tokenPlanAlertPct > 0 ? Math.min(100, Math.max(1, settings.tokenPlanAlertPct)) : null;
+  if (o?.tokenPlanPct === null) tokenPlanLowPct = null;
+  else if (typeof o?.tokenPlanPct === "number") tokenPlanLowPct = o.tokenPlanPct > 0 ? Math.min(100, Math.max(1, o.tokenPlanPct)) : null;
   let resetBeforeMinutes: number | null = null;
   if (typeof o?.resetBeforeMinutes === "number" && o.resetBeforeMinutes > 0) resetBeforeMinutes = o.resetBeforeMinutes;
-  return { muted: o?.muted === true, lowBalanceCny, quotaWarnPct, resetBeforeMinutes };
+  return { muted: o?.muted === true, lowBalanceCny, tokenPlanLowPct, quotaWarnPct, resetBeforeMinutes };
 }
 
 export function computeOverview(connections: ConnectionRecord[], settings: Settings): Overview {
@@ -133,6 +148,7 @@ export function computeOverview(connections: ConnectionRecord[], settings: Setti
   let apiBalanceCny = 0;
   let errorCount = 0;
   let lowBalanceCount = 0;
+  let tokenPlanLowCount = 0;
   let quotaRiskCount = 0;
   for (const c of connections) if (c.lastError) errorCount += 1;
   for (const c of active) {
@@ -152,6 +168,8 @@ export function computeOverview(connections: ConnectionRecord[], settings: Setti
     subscriptionMonthlyCny += monthlySubscriptionCny(c, fx);
     const thQ = effectiveAlerts(c, settings);
     if (!thQ.muted && thQ.quotaWarnPct !== null && allQuotas(c).some((q) => !q.unlimited && q.usedPct >= thQ.quotaWarnPct!)) quotaRiskCount += 1;
+    const tpPct = tokenPlanRemainingPct(c);
+    if (!thQ.muted && c.snapshot?.tokenPlan && tpPct !== undefined && thQ.tokenPlanLowPct !== null && tpPct <= thQ.tokenPlanLowPct) tokenPlanLowCount += 1;
   }
   const monthSpendAllCny = monthSpendCny + subscriptionMonthlyCny;
   const health = computeHealth(active, settings, monthSpendAllCny, totalBalanceCny);
@@ -169,6 +187,7 @@ export function computeOverview(connections: ConnectionRecord[], settings: Setti
     totalCount: connections.length,
     errorCount,
     lowBalanceCount,
+    tokenPlanLowCount,
     quotaRiskCount,
     health,
     runwayMonths,
@@ -421,6 +440,8 @@ export function buildInsights(connections: ConnectionRecord[], settings: Setting
   for (const c of active) {
     for (const q of allQuotas(c)) {
       if (q.unlimited) continue;
+      // Token Plan 的主额度（月度）由专门的百分比余额提醒负责，避免和通用额度告警重复。
+      if (c.snapshot?.tokenPlan && q.id === "monthly") continue;
       if (q.usedPct >= Math.max(settings.alertThresholdPct, 80)) {
         out.push({
           id: `quota_${c.id}_${q.id}`,
@@ -435,16 +456,32 @@ export function buildInsights(connections: ConnectionRecord[], settings: Setting
         });
       }
     }
+    const th = effectiveAlerts(c, settings);
     const bal = c.snapshot?.balance ? toCny(c.snapshot.balance, fx) : undefined;
-    if (bal !== undefined && bal < settings.lowBalanceCny && !isManualProvider(c.providerId)) {
+    if (!th.muted && bal !== undefined && th.lowBalanceCny !== null && bal < th.lowBalanceCny && !isManualProvider(c.providerId)) {
       out.push({
         id: `low_${c.id}`,
         tone: bal <= 0 ? "danger" : "warning",
         icon: "wallet",
         title: `${c.label} 余额偏低`,
-        body: bal <= 0 ? "余额已用完，调用可能失败，快去充值吧。" : `当前余额 ${formatMoney(c.snapshot!.balance!.amount, c.snapshot!.balance!.currency)}，低于你设置的 ${formatMoney(settings.lowBalanceCny, "CNY")} 提醒线。`,
+        body: bal <= 0 ? "充值余额已用完，调用可能失败，快去充值吧。" : `当前充值余额 ${formatMoney(c.snapshot!.balance!.amount, c.snapshot!.balance!.currency)}，低于你设置的 ${formatMoney(th.lowBalanceCny, "CNY")} 提醒线。`,
         actionLabel: "去充值",
         actionTarget: c.snapshot?.dashboardUrl ?? getProvider(c.providerId).website,
+      });
+    }
+    const tpPct = tokenPlanRemainingPct(c);
+    if (!th.muted && c.snapshot?.tokenPlan && tpPct !== undefined && th.tokenPlanLowPct !== null && tpPct <= th.tokenPlanLowPct) {
+      const tp = c.snapshot.tokenPlan;
+      const credits = tp.remainingCredits !== undefined && tp.totalCredits !== undefined
+        ? `，剩余 ${tp.remainingCredits.toLocaleString("zh-CN")} / ${tp.totalCredits.toLocaleString("zh-CN")} ${tp.usageUnit ?? "Credits"}` : "";
+      out.push({
+        id: `tp_${c.id}`,
+        tone: tpPct <= Math.max(1, th.tokenPlanLowPct / 2) ? "danger" : "warning",
+        icon: "gauge",
+        title: `${c.label} · Token Plan 余额偏低`,
+        body: `Token Plan 剩余 ${tpPct.toFixed(1)}%${credits}，低于你设置的 ${th.tokenPlanLowPct}% 提醒线。`,
+        actionLabel: "查看 Token Plan",
+        actionTarget: `open:${c.id}`,
       });
     }
   }
@@ -502,7 +539,7 @@ export function buildInsights(connections: ConnectionRecord[], settings: Setting
       out.push({ id: `unlimited_${c.id}`, tone: "good", icon: "infinity", title: `${c.label} · ${best.label} 不限量`, body: "这个额度项目前没有上限，放心用。" });
     }
   }
-  if (overview.totalBalanceCny > 0 && overview.lowBalanceCount === 0 && overview.quotaRiskCount === 0 && out.filter((i) => i.tone !== "good").length === 0) {
+  if (overview.totalBalanceCny > 0 && overview.lowBalanceCount === 0 && overview.tokenPlanLowCount === 0 && overview.quotaRiskCount === 0 && out.filter((i) => i.tone !== "good").length === 0) {
     out.push({
       id: "all_good",
       tone: "good",
@@ -532,6 +569,8 @@ export function systemAlerts(connections: ConnectionRecord[], settings: Settings
     if (th.muted) continue;
     for (const q of allQuotas(c)) {
       if (q.unlimited) continue;
+      // Token Plan 主额度轮到 tp_ 百分比余额提醒，不再重复发通用额度告警。
+      if (c.snapshot?.tokenPlan && q.id === "monthly") continue;
       if (th.quotaWarnPct !== null && q.usedPct >= th.quotaWarnPct) {
         out.push({ id: `q_${c.id}_${q.id}`, tone: q.usedPct >= 95 ? "danger" : "warning", title: `${c.label} · ${q.label} 剩余 ${Math.max(0, 100 - q.usedPct).toFixed(0)}%`, body: `已用 ${q.usedPct.toFixed(0)}%${q.resetAt ? "，重置时间 " + new Date(q.resetAt).toLocaleString("zh-CN") : ""}` });
       }
@@ -545,8 +584,15 @@ export function systemAlerts(connections: ConnectionRecord[], settings: Settings
     if (th.lowBalanceCny !== null && c.snapshot?.balance && !isManualProvider(c.providerId)) {
       const bal = toCny(c.snapshot.balance, settings.fxUSDCNY);
       if (bal < th.lowBalanceCny) {
-        out.push({ id: `low_${c.id}`, tone: bal <= 0 ? "danger" : "warning", title: `${c.label} 余额偏低`, body: `当前余额 ${formatMoney(c.snapshot.balance.amount, c.snapshot.balance.currency)}，低于你为它设置的 ${formatMoney(th.lowBalanceCny, "CNY")} 提醒线` });
+        out.push({ id: `low_${c.id}`, tone: bal <= 0 ? "danger" : "warning", title: `${c.label} 充值余额偏低`, body: `当前充值余额 ${formatMoney(c.snapshot.balance.amount, c.snapshot.balance.currency)}，低于你为它设置的 ${formatMoney(th.lowBalanceCny, "CNY")} 提醒线` });
       }
+    }
+    const tpPct = tokenPlanRemainingPct(c);
+    if (th.tokenPlanLowPct !== null && c.snapshot?.tokenPlan && tpPct !== undefined && tpPct <= th.tokenPlanLowPct) {
+      const tp = c.snapshot.tokenPlan;
+      const credits = tp.remainingCredits !== undefined && tp.totalCredits !== undefined
+        ? `，剩余 ${tp.remainingCredits.toLocaleString("zh-CN")} / ${tp.totalCredits.toLocaleString("zh-CN")} ${tp.usageUnit ?? "Credits"}` : "";
+      out.push({ id: `tp_${c.id}`, tone: tpPct <= Math.max(1, th.tokenPlanLowPct / 2) ? "danger" : "warning", title: `${c.label} · Token Plan 余额偏低`, body: `Token Plan 剩余 ${tpPct.toFixed(1)}%${credits}，低于你为它设置的 ${th.tokenPlanLowPct}% 提醒线` });
     }
   }
   return out;

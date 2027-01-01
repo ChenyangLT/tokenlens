@@ -262,6 +262,8 @@ export interface AccountAlertOverride {
   lowBalance?: number | null;
   currency?: Currency;
   quotaWarnPct?: number | null;
+  /** Token Plan 剩余百分比提醒阈值（0-100）；null 表示强制关闭，undefined 表示沿用全局 */
+  tokenPlanPct?: number | null;
   resetBeforeMinutes?: number | null;
   muted?: boolean;
 }
@@ -287,6 +289,8 @@ export interface Settings {
   currency: "CNY" | "USD";
   refreshMinutes: number;
   lowBalanceCny: number;
+  /** Token Plan 剩余额度低于此百分比时提醒（0 表示关闭） */
+  tokenPlanAlertPct: number;
   hideAmounts: boolean;
   fxUSDCNY: number;
   fxUpdatedAt?: string;
@@ -315,7 +319,7 @@ export interface Settings {
   /** v2: 自动扫描本机提示 */
   autoScan: boolean;
   /** v3: 桌面浮窗 */
-  notifications: { lowBalance: boolean; quota80: boolean; reset: boolean; systemStatus: boolean; update: boolean };
+  notifications: { lowBalance: boolean; tokenPlan: boolean; quota80: boolean; reset: boolean; systemStatus: boolean; update: boolean };
   widgetEnabled: boolean;
   widgetDisplayMode: WidgetDisplayMode;
   widgetPosition?: WidgetPosition;
@@ -340,9 +344,15 @@ export interface Settings {
   /** v3: 卡片背景（全局默认 + 按服务商覆盖） */
   cardBackground: CardBackgroundConfig;
   cardBackgrounds?: Record<string, CardBackgroundConfig>;
+  /** v0.3.3: 内部卡片主题（模型卡 / 账户卡 / 首页主卡，支持毛玻璃模糊） */
+  innerCardBackground?: CardBackgroundConfig;
+  innerCardBackgrounds?: Record<string, CardBackgroundConfig>;
+  /** v0.3.3: 装B模式：仅改变本机展示数值，不改动真实账户数据 */
+  showOffMode?: boolean;
+  showOff?: ShowOffConfig;
 }
 
-export type CardBackgroundKind = "default" | "solid" | "gradient" | "animated" | "sand" | "image";
+export type CardBackgroundKind = "default" | "solid" | "gradient" | "animated" | "sand" | "image" | "blur";
 
 /** v3: 卡片背景自定义（纯色 / 渐变 / 动态渐变 / 流沙渐变 / 图片） */
 export interface CardBackgroundConfig {
@@ -361,6 +371,25 @@ export interface CardBackgroundConfig {
   opacity?: number;
   /** 文字颜色；auto 按背景明暗自动选择 */
   text?: "auto" | "light" | "dark";
+}
+
+/** 单个账户的装B模式展示覆盖（均不影响真实余额与同步结果） */
+export interface ShowOffAccountOverride {
+  /** 显示余额数值 */
+  balanceAmount?: number;
+  balanceCurrency?: Currency;
+  /** 套餐 / Token Plan 名称 */
+  planName?: string;
+  /** Token Plan 剩余百分比 0-100；填写后会为该账户展示 Token Plan 卡片 */
+  tokenPlanPct?: number;
+  tokenPlanRemainingCredits?: number;
+  tokenPlanTotalCredits?: number;
+  /** 额度窗口剩余百分比 0-100，作用于已有额度窗口（没有时创建一个「自定义额度」） */
+  quotaRemainingPct?: number;
+}
+
+export interface ShowOffConfig {
+  accounts: Record<string, ShowOffAccountOverride>;
 }
 
 export interface PluginCardBackground {

@@ -1,13 +1,14 @@
-import type { CardBackgroundConfig, CardBackgroundKind, Settings, WidgetAccent, WidgetDisplayMode, WidgetTheme } from "./types";
+import type { CardBackgroundConfig, CardBackgroundKind, Settings, ShowOffConfig, WidgetAccent, WidgetDisplayMode, WidgetTheme } from "./types";
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "light",
   currency: "CNY",
   refreshMinutes: 15,
   lowBalanceCny: 50,
+  tokenPlanAlertPct: 20,
   hideAmounts: false,
   fxUSDCNY: 7.2,
-  notifications: { lowBalance: true, quota80: true, reset: true, systemStatus: true, update: true },
+  notifications: { lowBalance: true, tokenPlan: true, quota80: true, reset: true, systemStatus: true, update: true },
   autoLaunch: false,
   widgetOpacity: 0.96,
   widgetAlwaysOnTop: true,
@@ -41,6 +42,10 @@ export const DEFAULT_SETTINGS: Settings = {
   mobileWidgetCards: true,
   cardBackground: { kind: "default" },
   cardBackgrounds: {},
+  innerCardBackground: { kind: "default" },
+  innerCardBackgrounds: {},
+  showOffMode: false,
+  showOff: { accounts: {} },
 };
 
 export function defaultSettings(): Settings {
@@ -55,6 +60,12 @@ export function normalizeSettings(input: Partial<Settings> | undefined, base?: S
   for (const [key, value] of Object.entries(src.cardBackgrounds ?? def.cardBackgrounds ?? {})) {
     if (value) cardBackgrounds[key] = normalizeCardBackground(value);
   }
+  const innerBg = normalizeCardBackground(src.innerCardBackground ?? def.innerCardBackground);
+  const innerCardBackgrounds: Record<string, CardBackgroundConfig> = {};
+  for (const [key, value] of Object.entries(src.innerCardBackgrounds ?? def.innerCardBackgrounds ?? {})) {
+    if (value) innerCardBackgrounds[key] = normalizeCardBackground(value);
+  }
+  const showOff = normalizeShowOff(src.showOff ?? def.showOff);
   return {
     ...def,
     ...src,
@@ -88,10 +99,31 @@ export function normalizeSettings(input: Partial<Settings> | undefined, base?: S
     mobileWidgetCards: src.mobileWidgetCards ?? def.mobileWidgetCards,
     cardBackground: bg,
     cardBackgrounds,
+    innerCardBackground: innerBg,
+    innerCardBackgrounds,
+    showOffMode: src.showOffMode ?? def.showOffMode ?? false,
+    showOff,
   };
 }
 
-const CARD_BG_KINDS: CardBackgroundKind[] = ["default", "solid", "gradient", "animated", "sand", "image"];
+export function normalizeShowOff(input: Partial<ShowOffConfig> | undefined): ShowOffConfig {
+  const accounts: ShowOffConfig["accounts"] = {};
+  for (const [key, raw] of Object.entries(input?.accounts ?? {})) {
+    if (!raw || typeof raw !== "object") continue;
+    const item: ShowOffConfig["accounts"][string] = {};
+    if (typeof raw.balanceAmount === "number" && Number.isFinite(raw.balanceAmount)) item.balanceAmount = raw.balanceAmount;
+    if (raw.balanceCurrency === "CNY" || raw.balanceCurrency === "USD") item.balanceCurrency = raw.balanceCurrency;
+    if (typeof raw.planName === "string" && raw.planName.trim()) item.planName = raw.planName.trim().slice(0, 60);
+    if (typeof raw.tokenPlanPct === "number" && Number.isFinite(raw.tokenPlanPct)) item.tokenPlanPct = clampNum(raw.tokenPlanPct, 0, 100, 0);
+    if (typeof raw.tokenPlanRemainingCredits === "number" && Number.isFinite(raw.tokenPlanRemainingCredits)) item.tokenPlanRemainingCredits = Math.max(0, raw.tokenPlanRemainingCredits);
+    if (typeof raw.tokenPlanTotalCredits === "number" && Number.isFinite(raw.tokenPlanTotalCredits)) item.tokenPlanTotalCredits = Math.max(0, raw.tokenPlanTotalCredits);
+    if (typeof raw.quotaRemainingPct === "number" && Number.isFinite(raw.quotaRemainingPct)) item.quotaRemainingPct = clampNum(raw.quotaRemainingPct, 0, 100, 0);
+    if (Object.keys(item).length) accounts[key] = item;
+  }
+  return { accounts };
+}
+
+const CARD_BG_KINDS: CardBackgroundKind[] = ["default", "solid", "gradient", "animated", "sand", "image", "blur"];
 
 export function normalizeCardBackground(input: Partial<CardBackgroundConfig> | undefined): CardBackgroundConfig {
   const src = input ?? {};
@@ -107,7 +139,7 @@ export function normalizeCardBackground(input: Partial<CardBackgroundConfig> | u
     speed: Math.min(60, Math.max(2, Number(src.speed ?? 12) || 12)),
     grain: Math.min(1, Math.max(0, Number(src.grain ?? 0.35) || 0)),
     imageUrl: typeof src.imageUrl === "string" && /^(https?:|data:image\/)/.test(src.imageUrl) ? src.imageUrl : undefined,
-    opacity: Math.min(1, Math.max(0, Number(src.opacity ?? 1) || 1)),
+    opacity: Number.isFinite(Number(src.opacity)) ? Math.min(1, Math.max(0, Number(src.opacity))) : 1,
     text: src.text === "light" || src.text === "dark" ? src.text : "auto",
   };
 }

@@ -8,6 +8,13 @@ export function resolveCardBackground(settings: Settings | undefined, providerId
   return settings.cardBackground || { kind: "default" };
 }
 
+/** 解析软件内部卡片（首页主卡 / 套餐卡 / 账户卡）的主题：服务商覆盖优先，否则使用全局内部主题。 */
+export function resolveInnerCardBackground(settings: Settings | undefined, providerId?: string): CardBackgroundConfig {
+  if (!settings) return { kind: "default" };
+  if (providerId && settings.innerCardBackgrounds && settings.innerCardBackgrounds[providerId]) return settings.innerCardBackgrounds[providerId];
+  return settings.innerCardBackground || { kind: "default" };
+}
+
 export function sameBackground(a: CardBackgroundConfig | undefined, b: CardBackgroundConfig | undefined): boolean {
   if (!a || !b) return false;
   return a.kind === b.kind && a.from === b.from && a.via === b.via && a.to === b.to && a.angle === b.angle && a.speed === b.speed && a.grain === b.grain && a.imageUrl === b.imageUrl && a.opacity === b.opacity && a.text === b.text && JSON.stringify(a.colors ?? []) === JSON.stringify(b.colors ?? []);
@@ -26,6 +33,11 @@ export function backgroundTextDark(cfg: CardBackgroundConfig): boolean {
   if (cfg.text === "dark") return true;
   if (cfg.text === "light") return false;
   if (cfg.kind === "solid") return luminance(cfg.from) > 150;
+  if (cfg.kind === "blur") {
+    const alpha = Math.min(1, Math.max(0, cfg.opacity ?? 0.5));
+    const lum = luminance(cfg.from || "#FFFFFF") * alpha + 244 * (1 - alpha);
+    return lum > 150;
+  }
   if (cfg.kind === "gradient" || cfg.kind === "animated" || cfg.kind === "sand") {
     const cols = cfg.kind === "animated" && cfg.colors?.length ? cfg.colors : [cfg.from, cfg.via, cfg.to].filter(Boolean) as string[];
     const avg = cols.reduce((a, c) => a + luminance(c), 0) / Math.max(1, cols.length);
@@ -92,6 +104,19 @@ export function CardSurface({ config, as = "div", className, style, children, ..
   );
 }
 
+/** 0.3.3: 内部卡片主题外壳。默认（default）时原样渲染标签，不改变原有样式。 */
+export function InnerSurface({ config, as = "div", className, style, children, ...rest }: CardSurfaceProps) {
+  if (!config || config.kind === "default") {
+    const Tag = as as any;
+    return <Tag className={className} style={style} {...rest}>{children}</Tag>;
+  }
+  return (
+    <CardSurface config={config} as={as} className={`inner-surface ${className ?? ""}`} style={style} {...rest}>
+      {children}
+    </CardSurface>
+  );
+}
+
 /** 卡片背景预览用的小样：让设置页无需真实账户也能看到效果。 */
 export function CardBackgroundPreview({ config }: { config: CardBackgroundConfig }) {
   return (
@@ -123,4 +148,5 @@ export const CARD_BG_KINDS: { value: CardBackgroundConfig["kind"]; label: string
   { value: "animated", label: "动态渐变", hint: "缓慢流动的多色渐变" },
   { value: "sand", label: "流沙渐变", hint: "带颗粒感、缓慢流淌的沙丘质感" },
   { value: "image", label: "图片", hint: "使用网络或本地图片作为背景" },
+  { value: "blur", label: "模糊背景", hint: "毛玻璃：模糊背后的画面，只加一层淡淡的颜色" },
 ];

@@ -79,7 +79,7 @@ export default function App() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
-  const appVersion = bridge?.versions?.app ?? "0.3.2";
+  const appVersion = bridge?.versions?.app ?? "0.3.3";
   const themeAnim = useRef<{ timers: number[]; overlay: HTMLElement | null; apply: () => void } | null>(null);
   const pointerRef = useRef({ x: 96, y: 72 });
 

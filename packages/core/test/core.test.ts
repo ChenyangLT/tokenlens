@@ -5,7 +5,7 @@ import {
   PROVIDERS, relativeTime, subscriptionList, systemAlerts, defaultSettings,
   evaluatePeak, peakStatusFor, PEAK_RULES, refreshConnection,
   parseStatusResponse, checkForUpdate, compareVersions, createPluginRegistrar, loadedToSummary,
-  refreshStatusesWithPlugins,
+  refreshStatusesWithPlugins, applyShowOffView, normalizeShowOff, cleanShowOffConfig,
 } from "../src/index";
 import type { StorageLike } from "../src/index";
 
@@ -92,6 +92,49 @@ describe("demo data + analytics", () => {
     const demo = buildDemoData(NOW);
     const alerts = systemAlerts(demo.connections, demo.settings);
     expect(alerts.length).toBeGreaterThan(0);
+  });
+
+  it("detects Token Plan low percentage separately from recharge balance", () => {
+    const demo = buildDemoData(NOW);
+    const base = demo.connections.find((c) => c.providerId === "qwen")!;
+    expect(base).toBeTruthy();
+    const make = (balance: number, remainingPct: number) => {
+      const clone = JSON.parse(JSON.stringify(base));
+      clone.snapshot.balance = { amount: balance, currency: "CNY" };
+      clone.snapshot.tokenPlan.remainingPct = remainingPct;
+      clone.snapshot.tokenPlan.usedPct = 100 - remainingPct;
+      clone.alert = undefined;
+      return clone;
+    };
+    const settings = { ...demo.settings, lowBalanceCny: 50, tokenPlanAlertPct: 20 };
+    const tpOnly = make(100, 15);
+    const alerts1 = systemAlerts([tpOnly], settings);
+    expect(alerts1.some((a) => a.id === `tp_${tpOnly.id}`)).toBe(true);
+    expect(alerts1.some((a) => a.id === `low_${tpOnly.id}`)).toBe(false);
+    expect(alerts1.find((a) => a.id === `tp_${tpOnly.id}`)!.body).toContain("15.0%");
+    // 余额和 Token Plan 同时偏低时，两条告警分开产生
+    const both = make(10, 10);
+    const alerts2 = systemAlerts([both], settings);
+    expect(alerts2.some((a) => a.id === `tp_${both.id}`)).toBe(true);
+    expect(alerts2.some((a) => a.id === `low_${both.id}`)).toBe(true);
+    expect(alerts2.find((a) => a.id === `low_${both.id}`)!.title).toContain("充值余额");
+    // 关闭 Token Plan 百分比提醒不影响充值余额提醒
+    const off = make(10, 5);
+    const alerts3 = systemAlerts([off], { ...settings, tokenPlanAlertPct: 0 });
+    expect(alerts3.some((a) => a.id === `tp_${off.id}`)).toBe(false);
+    expect(alerts3.some((a) => a.id === `low_${off.id}`)).toBe(true);
+    // 账户级覆盖优先于全局
+    const custom = make(100, 15);
+    custom.alert = { tokenPlanPct: 10 };
+    expect(systemAlerts([custom], settings).some((a) => a.id === `tp_${custom.id}`)).toBe(false);
+    custom.snapshot.tokenPlan.remainingPct = 8;
+    expect(systemAlerts([custom], settings).some((a) => a.id === `tp_${custom.id}`)).toBe(true);
+    custom.alert = { tokenPlanPct: null };
+    expect(systemAlerts([custom], settings).some((a) => a.id === `tp_${custom.id}`)).toBe(false);
+    // 概览风险计数和低余额计数相互独立
+    const ov = computeOverview([make(100, 15), make(10, 90)], settings);
+    expect(ov.lowBalanceCount).toBe(1);
+    expect(ov.tokenPlanLowCount).toBe(1);
   });
 });
 
@@ -428,5 +471,43 @@ describe("status, updates and plugins", () => {
     expect(pluginService?.level).toBe("operational");
     const disabled = await refreshStatusesWithPlugins({ plugins: [loaded], enabled: false, now: NOW });
     expect(disabled.services).toHaveLength(0);
+  });
+
+  it("applies show-off overrides to balances, plans, Token Plan and quotas without mutating the source", async () => {
+    const backend = createLocalBackend({ storage: memoryStorage(), now: () => NOW });
+    const base = await backend.importDemo();
+    expect(applyShowOffView(base)).toBe(base);
+    const settings = {
+      ...base.settings,
+      showOffMode: true,
+      showOff: normalizeShowOff({ accounts: {
+        demo_qwen: { balanceAmount: 9999, planName: "宇宙至尊版", tokenPlanPct: 99, tokenPlanTotalCredits: 100000000, quotaRemainingPct: 88 },
+        demo_deepseek: { balanceAmount: 88888, balanceCurrency: "USD" },
+        demo_chatgpt: { planName: "巴卡拉特 Pro" },
+      } }),
+    };
+    const view = applyShowOffView({ ...base, settings });
+    const qwen = view.connections.find((c) => c.id === "demo_qwen")!;
+    expect(qwen.snapshot?.balance).toEqual({ amount: 9999, currency: "CNY" });
+    expect(qwen.snapshot?.plan?.name).toBe("宇宙至尊版");
+    expect(qwen.snapshot?.tokenPlan?.remainingPct).toBe(99);
+    expect(qwen.snapshot?.tokenPlan?.usedPct).toBe(1);
+    expect(qwen.snapshot?.tokenPlan?.totalCredits).toBe(100000000);
+    expect(qwen.snapshot?.tokenPlan?.remainingCredits).toBe(99000000);
+    expect(qwen.snapshot?.quotas?.[0]?.usedPct).toBe(12);
+    expect(qwen.snapshot?.quotas?.[0]?.remaining).toBe(17600);
+    const ds = view.connections.find((c) => c.id === "demo_deepseek")!;
+    expect(ds.snapshot?.balance).toEqual({ amount: 88888, currency: "USD" });
+    const chatgpt = view.connections.find((c) => c.id === "demo_chatgpt")!;
+    expect(chatgpt.snapshot?.plan?.name).toBe("巴卡拉特 Pro");
+    expect(chatgpt.snapshot?.status).toBe("ok");
+    // source untouched
+    const sourceQwen = base.connections.find((c) => c.id === "demo_qwen")!;
+    expect(sourceQwen.snapshot?.balance?.amount).toBe(12.34);
+    expect(sourceQwen.snapshot?.plan?.name).toBe("千问 Token Plan Lite");
+    // filtered/cleaned config
+    const cleaned = cleanShowOffConfig({ accounts: { a: { balanceAmount: NaN as any, planName: "  " }, b: { balanceAmount: 10, tokenPlanPct: 150 } } });
+    expect(cleaned.accounts.a).toBeUndefined();
+    expect(cleaned.accounts.b).toEqual({ balanceAmount: 10, tokenPlanPct: 100 });
   });
 });

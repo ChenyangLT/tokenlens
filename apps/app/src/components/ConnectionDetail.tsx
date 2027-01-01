@@ -29,6 +29,8 @@ export default function ConnectionDetail() {
   const [lowCur, setLowCur] = useState("CNY");
   const [quotaMode, setQuotaMode] = useState<"inherit" | "custom" | "off">("inherit");
   const [quotaVal, setQuotaVal] = useState("90");
+  const [tpMode, setTpMode] = useState<"inherit" | "custom" | "off">("inherit");
+  const [tpVal, setTpVal] = useState("20");
   const [resetMode, setResetMode] = useState<"off" | "custom">("off");
   const [resetVal, setResetVal] = useState("30");
   const [savingAlert, setSavingAlert] = useState(false);
@@ -41,6 +43,8 @@ export default function ConnectionDetail() {
     setLowCur(a?.currency ?? c?.snapshot?.balance?.currency ?? "CNY");
     setQuotaMode(a?.quotaWarnPct === null ? "off" : typeof a?.quotaWarnPct === "number" ? "custom" : "inherit");
     setQuotaVal(typeof a?.quotaWarnPct === "number" ? String(a.quotaWarnPct) : String(settingsNow?.alertThresholdPct ?? 90));
+    setTpMode(a?.tokenPlanPct === null ? "off" : typeof a?.tokenPlanPct === "number" ? "custom" : "inherit");
+    setTpVal(typeof a?.tokenPlanPct === "number" ? String(a.tokenPlanPct) : String(settingsNow?.tokenPlanAlertPct ?? 20));
     setResetMode(typeof a?.resetBeforeMinutes === "number" ? "custom" : "off");
     setResetVal(typeof a?.resetBeforeMinutes === "number" ? String(a.resetBeforeMinutes) : "30");
   }, [c?.id, c?.providerId, alertKey]);
@@ -87,12 +91,15 @@ export default function ConnectionDetail() {
   const doSaveAlert = async () => {
     if (lowMode === "custom" && !(Number(lowVal) > 0)) { toast("请输入大于 0 的低余额阈值", "error"); return; }
     if (quotaMode === "custom" && !(Number(quotaVal) > 0)) { toast("请输入 1–100 之间的额度告警百分比", "error"); return; }
+    if (tpMode === "custom" && !(Number(tpVal) > 0 && Number(tpVal) <= 100)) { toast("请输入 1–100 之间的 Token Plan 剩余提醒百分比", "error"); return; }
     const next: AccountAlertOverride = {};
     if (muted) next.muted = true;
     if (lowMode === "off") next.lowBalance = null;
     else if (lowMode === "custom") { next.lowBalance = Number(lowVal); next.currency = lowCur; }
     if (quotaMode === "off") next.quotaWarnPct = null;
     else if (quotaMode === "custom") next.quotaWarnPct = Math.min(100, Math.max(1, Number(quotaVal)));
+    if (tpMode === "off") next.tokenPlanPct = null;
+    else if (tpMode === "custom") next.tokenPlanPct = Math.min(100, Math.max(1, Number(tpVal)));
     if (resetMode === "custom") next.resetBeforeMinutes = Math.max(1, Number(resetVal) || 30);
     setSavingAlert(true);
     try {
@@ -268,11 +275,11 @@ export default function ConnectionDetail() {
         <section className="detail-section alert-section">
           <div className="detail-sec-head"><h3><BellRing size={15} /> 账户级提醒</h3><span>只覆盖这个账户的全局提醒规则</span></div>
           <div className="alert-current">
-            <span>当前生效：{eff.muted ? "已静音（不提醒）" : `低余额 ${eff.lowBalanceCny !== null ? formatMoney(eff.lowBalanceCny, "CNY", { hide }) : "关闭"} · 额度 ≥ ${eff.quotaWarnPct !== null ? `${eff.quotaWarnPct}%` : "关闭"} · 重置前 ${eff.resetBeforeMinutes !== null ? `${eff.resetBeforeMinutes} 分钟` : "不提醒"}`}</span>
+            <span>当前生效：{eff.muted ? "已静音（不提醒）" : `充值余额 ${eff.lowBalanceCny !== null ? formatMoney(eff.lowBalanceCny, "CNY", { hide }) : "关闭"} · Token Plan 剩余 ≤ ${eff.tokenPlanLowPct !== null ? `${eff.tokenPlanLowPct}%` : "关闭"} · 额度 ≥ ${eff.quotaWarnPct !== null ? `${eff.quotaWarnPct}%` : "关闭"} · 重置前 ${eff.resetBeforeMinutes !== null ? `${eff.resetBeforeMinutes} 分钟` : "不提醒"}`}</span>
           </div>
           <div className="alert-grid">
             <div className="alert-field">
-              <div className="alert-label">低余额阈值</div>
+              <div className="alert-label">充值余额阈值</div>
               <Segmented size="sm" value={lowMode} onChange={(v) => setLowMode(v as typeof lowMode)} options={[{ value: "inherit", label: "跟随全局" }, { value: "custom", label: "自定义" }, { value: "off", label: "关闭" }]} />
               {lowMode === "custom" && (
                 <div className="alert-input-row">
@@ -280,7 +287,18 @@ export default function ConnectionDetail() {
                   <SelectMini value={lowCur} onChange={setLowCur} options={["CNY", "USD"]} />
                 </div>
               )}
-              <span className="alert-hint">全局默认：{settings.lowBalanceCny > 0 ? formatMoney(settings.lowBalanceCny, "CNY", { hide }) : "未开启"}（按 CNY 折算比较）</span>
+              <span className="alert-hint">全局默认：{settings.lowBalanceCny > 0 ? formatMoney(settings.lowBalanceCny, "CNY", { hide }) : "未开启"}（按 CNY 折算比较，与 Token Plan 分开检测）</span>
+            </div>
+            <div className="alert-field">
+              <div className="alert-label">Token Plan 剩余提醒</div>
+              <Segmented size="sm" value={tpMode} onChange={(v) => setTpMode(v as typeof tpMode)} options={[{ value: "inherit", label: "跟随全局" }, { value: "custom", label: "自定义" }, { value: "off", label: "关闭" }]} />
+              {tpMode === "custom" && (
+                <div className="alert-input-row">
+                  <input className="input" type="number" min={1} max={100} step="1" value={tpVal} placeholder={String(settings.tokenPlanAlertPct || 20)} onChange={(e) => setTpVal(e.target.value)} />
+                  <span className="alert-unit">% 剩余</span>
+                </div>
+              )}
+              <span className="alert-hint">全局默认：{(settings.tokenPlanAlertPct ?? 20) > 0 ? `剩余 ≤ ${settings.tokenPlanAlertPct}%` : "未开启"}（Token Plan 账户按剩余百分比提醒）</span>
             </div>
             <div className="alert-field">
               <div className="alert-label">额度告警阈值</div>
