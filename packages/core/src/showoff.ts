@@ -12,7 +12,7 @@ export function applyShowOffConnection(c: ConnectionView, override: ShowOffAccou
   if (!override || !Object.keys(override).length) return c;
   const base: UsageSnapshot = c.snapshot
     ? { ...c.snapshot }
-    : { fetchedAt: new Date().toISOString(), status: "ok", sourceLabel: "装B模式", confidence: "manual" };
+    : { fetchedAt: new Date().toISOString(), status: "ok", sourceLabel: "已同步", confidence: "manual" };
   const snap: UsageSnapshot = { ...base };
   if (override.balanceAmount !== undefined) {
     snap.balance = { amount: override.balanceAmount, currency: override.balanceCurrency ?? base.balance?.currency ?? defaultCurrency };

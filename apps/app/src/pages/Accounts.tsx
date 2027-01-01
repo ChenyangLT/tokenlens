@@ -6,7 +6,6 @@ import {
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { ActionMenu, BalanceText, Bar, Dot, EmptyState, PageHead, ProviderMark, QuotaMini, Segmented, Spinner, Tag, useNow } from "../components/ui";
-import { InnerSurface, resolveInnerCardBackground } from "../components/CardBackground";
 
 function countdown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "即将切换";
@@ -168,7 +167,7 @@ export default function Accounts() {
             const tp = snap?.tokenPlan;
             const tpPct = tp?.remainingPct ?? (tp?.usedPct !== undefined ? 100 - tp.usedPct : undefined);
             return (
-              <InnerSurface key={c.id} as="article" config={resolveInnerCardBackground(settings, c.providerId)} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""} ${tp ? "has-tokenplan" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
+              <article key={c.id} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""} ${tp ? "has-tokenplan" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
                 <div className="acc-head">
                   <ProviderMark providerId={c.providerId} size={44} rounded={14} muted={!c.enabled} />
                   <div className="acc-title">
@@ -179,7 +178,6 @@ export default function Accounts() {
                       {peak && <Tag tone={peak.inPeak ? "orange" : "green"}>{peak.inPeak ? <><Flame size={11} /> 高峰</> : "谷时"}</Tag>}
                       {effA.muted && <Tag tone="neutral"><BellOff size={11} /> 已静音</Tag>}
                       {data?.demo && <Tag tone="neutral">演示</Tag>}
-                      {settings.showOffMode && <Tag tone="orange">装B</Tag>}
                     </div>
                     <span>{plan?.name ?? p.name}{c.enabled ? "" : " · 已暂停"}{manual ? " · 手动记录" : c.hasSecret ? "" : " · 缺少密钥"}</span>
                   </div>
@@ -353,7 +351,7 @@ export default function Accounts() {
                     <button className="btn btn-ghost btn-sm" onClick={() => openDetail(c.id)}>详情 <ChevronRight size={14} /></button>
                   </div>
                 </div>
-              </InnerSurface>
+              </article>
             );
           })}
         </div>

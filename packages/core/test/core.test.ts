@@ -6,6 +6,7 @@ import {
   evaluatePeak, peakStatusFor, PEAK_RULES, refreshConnection,
   parseStatusResponse, checkForUpdate, compareVersions, createPluginRegistrar, loadedToSummary,
   refreshStatusesWithPlugins, applyShowOffView, normalizeShowOff, cleanShowOffConfig,
+  parseStatusHistory, statusHistoryUrl, incidentStatusLabel,
 } from "../src/index";
 import type { StorageLike } from "../src/index";
 
@@ -417,6 +418,32 @@ describe("status, updates and plugins", () => {
     const fd = parseStatusResponse({ id: "deepseek", name: "DeepSeek", url: "https://status.deepseek.com", pageUrl: "https://status.deepseek.com", kind: "flashduty" }, { data: { page: { active_changes: [{ title: "API 延迟升高", impact: "degraded" }] } } }, NOW);
     expect(fd.level).toBe("degraded");
     expect(fd.incident).toBe("API 延迟升高");
+  });
+
+  it("extracts recent incident history for statuspage, flashduty and aliyun sources", () => {
+    const spSource = { id: "openai", name: "OpenAI", url: "https://status.openai.com/api/v2/status.json", pageUrl: "https://status.openai.com", kind: "statuspage" as const };
+    expect(statusHistoryUrl(spSource, NOW)).toBe("https://status.openai.com/api/v2/incidents.json");
+    const sp = parseStatusHistory(spSource, { incidents: [
+      { name: "Old", status: "resolved", updated_at: "2026-12-01T00:00:00Z", created_at: "2026-12-01T00:00:00Z" },
+      { name: "Newest", status: "resolved", updated_at: "2026-12-30T00:00:00Z", created_at: "2026-12-29T00:00:00Z", incident_updates: [{ body: "All recovered." }] },
+    ] });
+    expect(sp?.title).toBe("Newest");
+    expect(sp?.status).toBe("resolved");
+    expect(sp?.description).toBe("All recovered.");
+    expect(incidentStatusLabel("resolved")).toBe("已解决 (resolved)");
+
+    const fdSource = { id: "deepseek", name: "DeepSeek", url: "https://status.deepseek.com/api/status-page/1/summary/active", pageUrl: "https://status.deepseek.com", kind: "flashduty" as const };
+    expect(statusHistoryUrl(fdSource, NOW)).toContain("/change/list?start_at_seconds=");
+    const fd = parseStatusHistory(fdSource, { data: { items: [{ title: "DeepSeek 网页/API 性能下降（DeepSeek Web/API Degraded Performance）", status: "resolved", close_at_seconds: 1798547702, start_at_seconds: 1798545284 }] } });
+    expect(fd?.title).toContain("DeepSeek 网页/API 性能下降");
+    expect(fd?.updatedAt).toBe(new Date(1798547702 * 1000).toISOString());
+
+    const ali = { id: "qwen", name: "Qwen", url: "https://status.aliyun.com/api/status/listEventInProgress", pageUrl: "https://status.aliyun.com", kind: "aliyun" as const };
+    expect(statusHistoryUrl(ali, NOW)).toBe("https://status.aliyun.com/api/status/listHistoryEvent");
+    const a = parseStatusHistory(ali, { data: [{ title: " Anomaly in Guangzhou", startTime: 1795741380000, endTime: 1795743360000, lastUpdateTime: 1795744038000 }] });
+    expect(a?.title).toBe("Anomaly in Guangzhou");
+    expect(a?.status).toBe("resolved");
+    expect(a?.updatedAt).toBe(new Date(1795744038000).toISOString());
   });
 
   it("compares versions and checks GitHub releases", async () => {

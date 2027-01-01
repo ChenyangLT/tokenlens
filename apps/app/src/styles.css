@@ -2045,7 +2045,7 @@ body.is-resizing-sidebar { cursor: col-resize; user-select: none; }
 
 .status-grid { align-items: stretch; }
 .status-chip-wrap.is-open { z-index: 20; }
-.status-dropdown { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: max(292px, 100%); max-width: min(360px, calc(100vw - 48px)); display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 14px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); animation: status-reveal 0.18s var(--ease-out) both; }
+.status-dropdown { position: absolute; bottom: calc(100% + 6px); top: auto; left: 0; z-index: 40; width: max(292px, 100%); max-width: min(360px, calc(100vw - 48px)); max-height: min(70vh, 560px); overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 14px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); animation: status-reveal 0.18s var(--ease-out) both; }
 .status-dropdown.lv-outage { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .status-dropdown.lv-degraded { border-color: color-mix(in srgb, var(--orange) 45%, var(--border)); }
 .status-dropdown.lv-maintenance { border-color: color-mix(in srgb, var(--blue) 40%, var(--border)); }
@@ -2209,3 +2209,105 @@ body.is-resizing-sidebar { cursor: col-resize; user-select: none; }
 .showoff-row-head .link-btn { margin-left: auto; font-size: 11.5px; }
 .showoff-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .showoff-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+
+/* 状态详情：最近事件标题与状态 */
+.sd-recent { display: flex; flex-direction: column; gap: 3px; padding: 9px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.sd-recent-label { font-size: 10px; font-weight: 650; letter-spacing: 0.04em; color: var(--muted); }
+.sd-event-title { font-size: 12px; font-weight: 650; line-height: 1.45; color: var(--ink); word-break: break-word; }
+.sd-event-status { font-size: 11px; font-weight: 650; color: var(--green-ink); line-height: 1.45; }
+.sd-event-desc { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted); word-break: break-word; white-space: pre-line; }
+.sd-event-time { font-size: 10px; color: var(--muted); }
+.sd-event-inline { display: block; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
+
+/* ============================================================
+   v0.3.3 — 内部卡片随软件背景自动配色（取消内部卡片自定义）
+   ============================================================ */
+.app-shell.auto-cards .side-summary,
+.app-shell.auto-cards .hero-card,
+.app-shell.auto-cards .account-card,
+.app-shell.auto-cards .overview-tp-card {
+  --ink: var(--auto-card-ink);
+  --muted: var(--auto-card-muted);
+  --border: var(--auto-card-border);
+  --border-strong: var(--auto-card-border-strong);
+  --surface: var(--auto-card-bg);
+  --surface-2: var(--auto-card-bg-2);
+  --track: var(--auto-card-track);
+  --green-ink: var(--auto-card-green-ink);
+  --green-soft: var(--auto-card-green-soft);
+  --orange: var(--auto-card-orange);
+  --orange-soft: var(--auto-card-orange-soft);
+  --danger: var(--auto-card-danger);
+  --danger-soft: var(--auto-card-danger-soft);
+  --blue: var(--auto-card-blue);
+  --blue-soft: var(--auto-card-blue-soft);
+  --plate: var(--auto-card-bg);
+  --plate-fg: var(--auto-card-ink);
+  background: var(--auto-card-bg);
+  color: var(--auto-card-ink);
+  border-color: var(--auto-card-border);
+  box-shadow: var(--auto-card-shadow);
+}
+.app-shell.auto-cards .sub-hero-card {
+  --plate: var(--auto-card-bg);
+  --plate-fg: var(--auto-card-ink);
+  background: var(--auto-card-bg) !important;
+  color: var(--auto-card-ink);
+  border-color: var(--auto-card-border) !important;
+}
+.app-shell.auto-cards .sub-hero-card .eyebrow { color: var(--auto-card-muted); }
+.app-shell.auto-cards .side-summary::after { opacity: 0.28; }
+.app-shell.auto-cards .hero-card .hero-deco-a,
+.app-shell.auto-cards .hero-card .hero-deco-b { opacity: 0.3; }
+
+/* 首页主卡文字 / 按钮 / 标签跟随自动配色 */
+.app-shell.auto-cards .hero-card .hero-label,
+.app-shell.auto-cards .hero-card .hero-currency,
+.app-shell.auto-cards .hero-card .hero-sub,
+.app-shell.auto-cards .hero-card .hero-metrics small,
+.app-shell.auto-cards .hero-card .hero-metrics span,
+.app-shell.auto-cards .hero-card .hero-health-text p,
+.app-shell.auto-cards .hero-card .hero-ring-score span,
+.app-shell.auto-cards .hero-card .hero-health .ring-center span {
+  color: var(--auto-card-muted);
+}
+.app-shell.auto-cards .hero-card .hero-amount,
+.app-shell.auto-cards .hero-card .hero-ring-score,
+.app-shell.auto-cards .hero-card .hero-ring-score strong,
+.app-shell.auto-cards .hero-card .ring-center strong.hero-ring-score,
+.app-shell.auto-cards .hero-card .hero-health-text strong,
+.app-shell.auto-cards .hero-card .hero-metrics strong {
+  color: var(--auto-card-ink);
+}
+.app-shell.auto-cards .hero-card .hero-sep { color: var(--auto-card-muted); opacity: 0.5; }
+.app-shell.auto-cards .hero-card .hero-metrics { border-top-color: var(--auto-card-border); }
+.app-shell.auto-cards .hero-card .hero-warn { background: var(--auto-card-orange-soft); color: var(--auto-card-orange); }
+.app-shell.auto-cards .hero-card .health-pill { background: var(--auto-card-inset); color: var(--auto-card-ink); border-color: var(--auto-card-border); }
+.app-shell.auto-cards .hero-card .health-pill.health-从容,
+.app-shell.auto-cards .hero-card .health-pill.health-稳健 { background: var(--auto-card-green-soft); color: var(--auto-card-green-ink); }
+.app-shell.auto-cards .hero-card .health-pill.health-留意 { background: var(--auto-card-orange-soft); color: var(--auto-card-orange); }
+.app-shell.auto-cards .hero-card .health-pill.health-告急 { background: var(--auto-card-danger-soft); color: var(--auto-card-danger); }
+.app-shell.auto-cards .hero-card .hero-quick .btn { background: var(--auto-card-inset); color: var(--auto-card-ink); border-color: var(--auto-card-border); }
+.app-shell.auto-cards .hero-card .hero-quick .btn:hover { background: var(--auto-card-track); }
+.app-shell.auto-cards .hero-card .hero-quick .btn-primary { background: var(--auto-card-ink); color: var(--auto-card-bg); border-color: transparent; }
+.app-shell.auto-cards .hero-card .hero-quick .btn-primary:hover { opacity: 0.88; }
+.app-shell.auto-cards .hero-card .tag-green { background: var(--auto-card-green-soft); color: var(--auto-card-green-ink); }
+.app-shell.auto-cards .hero-card .tag-orange { background: var(--auto-card-orange-soft); color: var(--auto-card-orange); }
+.app-shell.auto-cards .hero-card .tag-danger { background: var(--auto-card-danger-soft); color: var(--auto-card-danger); }
+.app-shell.auto-cards .hero-card .tag-blue { background: var(--auto-card-blue-soft); color: var(--auto-card-blue); }
+.app-shell.auto-cards .hero-card .tag-ink,
+.app-shell.auto-cards .hero-card .tag-neutral { background: var(--auto-card-inset); color: var(--auto-card-ink); }
+
+/* 卡片内的胶囊标签与告警色 */
+.app-shell.auto-cards .tag-ink,
+.app-shell.auto-cards .otp-plan-tag { background: var(--auto-card-ink); color: var(--auto-card-bg); }
+.app-shell.auto-cards .tag-orange,
+.app-shell.auto-cards .ss-tp-pct.tone-orange,
+.app-shell.auto-cards .acc-peak.is-peak .acc-peak-state { color: var(--auto-card-orange); }
+.app-shell.auto-cards .tag-green { color: var(--auto-card-green-ink); }
+.app-shell.auto-cards .tag-danger { color: var(--auto-card-danger); }
+.app-shell.auto-cards .tag-neutral { background: var(--auto-card-inset); color: var(--auto-card-muted); }
+.app-shell.auto-cards .account-card:hover { border-color: var(--auto-card-border-strong); box-shadow: var(--auto-card-shadow); }
+.app-shell.auto-cards .overview-tp-card:hover { border-color: var(--auto-card-border-strong); }
+.app-shell.auto-cards .otp-quota-chip { background: var(--auto-card-bg-2); border-color: var(--auto-card-border); color: var(--auto-card-muted); }
+

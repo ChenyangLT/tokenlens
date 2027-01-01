@@ -8,7 +8,7 @@ import { useApp } from "../store";
 import { isDesktop, openExternal } from "../backend";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Field, IconBtn, Kbd, PageHead, ProviderMark, SectionHead, Segmented, Spinner, Tag, Toggle, useCopy } from "../components/ui";
-import { CARD_BG_KINDS, CardBackgroundPreview, resolveCardBackground, resolveInnerCardBackground } from "../components/CardBackground";
+import { CARD_BG_KINDS, CardBackgroundPreview, resolveCardBackground } from "../components/CardBackground";
 import { canUseMobileWidget, requestPinMobileWidget } from "../mobileWidget";
 
 function useDraftNumber(value: number, onCommit: (n: number) => void) {
@@ -298,11 +298,6 @@ export default function SettingsPage() {
             <BackgroundEditor settings={s} plugins={data?.plugins ?? []} onChange={(p) => patch(p)} />
           </section>
 
-          <section className="card settings-card enter" id="set-inner-bg">
-            <SectionHead title="内部卡片主题" desc="单独为首页主卡、套餐额度卡与账户卡换色，或只加一层毛玻璃模糊背景" />
-            <BackgroundEditor settings={s} plugins={data?.plugins ?? []} onChange={(p) => patch(p)} mode="inner" providersInUse={providersInUse} />
-          </section>
-
           <section className="card settings-card enter" id="set-showoff">
             <SectionHead
               title="装B模式"
@@ -532,44 +527,21 @@ const CARD_BG_PRESETS: { id: string; name: string; config: CardBackgroundConfig 
   { id: "lime", name: "荧光绿", config: { kind: "solid", from: "#C7F24E", text: "dark" } },
 ];
 
-const INNER_BG_PRESETS: { id: string; name: string; config: CardBackgroundConfig }[] = [
-  { id: "glass-white", name: "毛玻璃 · 白", config: { kind: "blur", from: "#FFFFFF", opacity: 0.32, text: "auto" } },
-  { id: "glass-ink", name: "毛玻璃 · 墨", config: { kind: "blur", from: "#0E1116", opacity: 0.55, text: "light" } },
-  { id: "glass-lime", name: "毛玻璃 · 青柠", config: { kind: "blur", from: "#C7F24E", opacity: 0.24, text: "auto" } },
-];
-
-function BackgroundEditor({ settings, plugins, onChange, mode = "app", providersInUse = [] }: {
+function BackgroundEditor({ settings, plugins, onChange }: {
   settings: Settings;
   plugins: PluginSummary[];
   onChange: (patch: Partial<Settings>) => void;
-  mode?: "app" | "inner";
-  providersInUse?: string[];
 }) {
-  const isInner = mode === "inner";
-  const [scope, setScope] = useState<string>("global");
-  const activeScope = isInner && scope !== "global" && providersInUse.includes(scope) ? scope : "global";
-  const override = isInner && activeScope !== "global" ? settings.innerCardBackgrounds?.[activeScope] : undefined;
-  const cfg = isInner
-    ? (activeScope === "global" ? resolveInnerCardBackground(settings) : (override ?? resolveInnerCardBackground(settings)))
-    : resolveCardBackground(settings);
+  const cfg = resolveCardBackground(settings);
   const [urlText, setUrlText] = useState(cfg.imageUrl ?? "");
   useEffect(() => { setUrlText(cfg.imageUrl ?? ""); }, [cfg.imageUrl]);
-  const writeCfg = (next: CardBackgroundConfig) => {
-    if (!isInner) { onChange({ cardBackground: next }); return; }
-    if (activeScope === "global") { onChange({ innerCardBackground: next }); return; }
-    onChange({ innerCardBackgrounds: { ...(settings.innerCardBackgrounds ?? {}), [activeScope]: next } });
-  };
+  const writeCfg = (next: CardBackgroundConfig) => onChange({ cardBackground: next });
   const change = (next: Partial<CardBackgroundConfig>) => {
     const merged: CardBackgroundConfig = { ...cfg, ...next };
-    // 从「跟随全局」开始自定义时，保留继承到的完整配置
     writeCfg(merged);
   };
   const reset = () => {
-    if (!isInner) { onChange({ cardBackground: { kind: "default" } }); return; }
-    if (activeScope === "global") { onChange({ innerCardBackground: { kind: "default" } }); return; }
-    const next = { ...(settings.innerCardBackgrounds ?? {}) };
-    delete next[activeScope];
-    onChange({ innerCardBackgrounds: next });
+    onChange({ cardBackground: { kind: "default" } });
   };
   const pluginPresets = plugins.filter((p) => p.enabled && !p.error).flatMap((p) => p.cardBackgrounds.map((b) => ({ ...b, pluginName: p.name })));
   const applyPreset = (preset: CardBackgroundConfig) => {
@@ -577,9 +549,8 @@ function BackgroundEditor({ settings, plugins, onChange, mode = "app", providers
     writeCfg(next);
   };
   const isDefault = cfg.kind === "default";
-  const isInherited = isInner && activeScope !== "global" && !override;
-  const kinds = CARD_BG_KINDS.filter((k) => isInner || k.value !== "blur");
-  const presets = isInner ? [...INNER_BG_PRESETS, ...CARD_BG_PRESETS] : CARD_BG_PRESETS;
+  const kinds = CARD_BG_KINDS.filter((k) => k.value !== "blur");
+  const presets = CARD_BG_PRESETS;
   const setColor = (index: number, value: string) => {
     const colors = [...(cfg.colors ?? [])];
     while (colors.length < 4) colors.push(["#F4F1EA", "#C7F24E", "#FF6B3D", "#17160F"][colors.length]);
@@ -588,21 +559,10 @@ function BackgroundEditor({ settings, plugins, onChange, mode = "app", providers
   };
   return (
     <div className="bg-editor">
-      {isInner && providersInUse.length > 0 && (
-        <div className="bg-scope-row">
-          <span className="bg-preset-label">作用范围</span>
-          <Select
-            value={activeScope}
-            onChange={(v) => setScope(v)}
-            options={[{ value: "global", label: "全局默认（全部内部卡片）" }, ...providersInUse.map((id) => ({ value: id, label: `仅 ${getProvider(id).name}` }))]}
-          />
-          {activeScope !== "global" && <span className="bg-scope-hint">{isInherited ? "当前跟随全局主题，任意修改后会保存为该服务商专属主题" : "已为该服务商设置专属主题"}</span>}
-        </div>
-      )}
       <div className="bg-preview-row">
         <CardBackgroundPreview config={cfg} />
         <div className="bg-preview-side">
-          <p className="bg-preview-hint">{isInner ? "作用于首页总余额主卡、套餐额度卡片与账户页卡片；可选择颜色主题，或只加一层毛玻璃模糊背景，文字会自动适配明暗。" : "背景铺满整个软件底层，颜色会自动柔化变淡；各账户卡片保持干净的纸张底色，不再单独涂色，保证文字清晰。"}</p>
+          <p className="bg-preview-hint">背景铺满整个软件底层，颜色会自动柔化变淡；首页主卡、套餐卡与账户卡会根据背景明暗自动协调配色，保证文字清晰。</p>
           <div className="bg-kind-pills">
             {kinds.map((k) => (
               <button key={k.value} type="button" className={`bg-kind-pill ${cfg.kind === k.value ? "is-active" : ""}`} onClick={() => change({ kind: k.value })}>{k.label}</button>
@@ -685,12 +645,8 @@ function BackgroundEditor({ settings, plugins, onChange, mode = "app", providers
         </div>
       )}
       <div className="bg-editor-foot">
-        <span>{isInner
-          ? (activeScope === "global"
-            ? (isDefault ? "当前使用默认卡片样式" : "已应用到全部内部卡片")
-            : (isInherited ? "当前服务商跟随全局主题" : "当前服务商使用独立卡片主题"))
-          : (isDefault ? "当前使用默认纸张背景" : "已应用到整个软件背景，卡片不单独着色")}</span>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={isInner && activeScope !== "global" ? !override : isDefault} onClick={reset}><RotateCcw size={13} /> {isInner && activeScope !== "global" ? "跟随全局默认" : "恢复默认"}</button>
+        <span>{isDefault ? "当前使用默认纸张背景" : "已应用到整个软件背景，卡片配色自动协调"}</span>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={isDefault} onClick={reset}><RotateCcw size={13} /> 恢复默认</button>
       </div>
     </div>
   );

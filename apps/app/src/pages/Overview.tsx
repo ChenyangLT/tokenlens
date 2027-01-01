@@ -13,7 +13,6 @@ import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { Bar, CountUp, EmptyState, PageHead, ProviderMark, Ring, SectionHead, Segmented, Tag, TrendChart, useNow } from "../components/ui";
 import { TokenUsageChart } from "../components/TokenUsageChart";
-import { InnerSurface, backgroundTextDark, resolveInnerCardBackground } from "../components/CardBackground";
 
 export function useOverviewData() {
   const { data } = useApp();
@@ -144,15 +143,12 @@ export default function Overview() {
   const topTotal = topProviders.reduce((a, b) => a + b.balanceCny, 0);
 
   const hourly = greeting(now);
-  const heroCfg = resolveInnerCardBackground(settings);
-  const heroCustom = heroCfg.kind !== "default";
-  const heroDarkText = heroCustom && backgroundTextDark(heroCfg);
   return (
     <div className="page overview-page">
       <PageHead
         eyebrow={`${new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })} · ${overview.monthLabel}`}
         title={`${hourly}，你的 AI 额度还好吗？`}
-        desc={connections.length ? `已为你汇总 ${overview.activeCount} 个启用中的账户${data?.demo ? " · 当前是演示数据" : ""}${settings.showOffMode ? " · 展示自定义数值（装B模式）" : ""}` : "连接账号后，余额和额度会自动出现在这里"}
+        desc={connections.length ? `已为你汇总 ${overview.activeCount} 个启用中的账户${data?.demo ? " · 当前是演示数据" : ""}` : "连接账号后，余额和额度会自动出现在这里"}
         actions={
           <>
             <button className="btn btn-ghost" onClick={() => void refresh()} disabled={refreshing}>
@@ -166,7 +162,7 @@ export default function Overview() {
       />
 
       <section className="hero-grid enter-stagger">
-        <InnerSurface as="div" className="hero-card" config={heroCfg}>
+        <div className="hero-card">
           <div className="hero-deco hero-deco-a" aria-hidden="true" />
           <div className="hero-deco hero-deco-b" aria-hidden="true" />
           <div className="hero-main">
@@ -186,7 +182,7 @@ export default function Overview() {
           </div>
           <div className="hero-side">
             <div className="hero-health">
-              <Ring value={overview.health.score} size={126} stroke={10} color={heroDarkText ? "#5F8A00" : "#C7F24E"} track={heroDarkText ? "rgba(23,22,15,.12)" : "rgba(255,255,255,.12)"}>
+              <Ring value={overview.health.score} size={126} stroke={10} color="var(--auto-ring-color, #C7F24E)" track="var(--auto-ring-track, rgba(255,255,255,.12))">
                 <strong className="hero-ring-score">{overview.health.score}</strong>
                 <span>健康分</span>
               </Ring>
@@ -201,10 +197,9 @@ export default function Overview() {
               {overview.quotaRiskCount > 0 && <Tag tone="danger">{overview.quotaRiskCount} 个额度告急</Tag>}
               {overview.lowBalanceCount === 0 && overview.tokenPlanLowCount === 0 && overview.quotaRiskCount === 0 && <Tag tone="green">没有紧急提醒</Tag>}
               {data?.demo && <Tag tone="ink">演示模式</Tag>}
-              {settings.showOffMode && <Tag tone="ink">装B模式</Tag>}
             </div>
           </div>
-        </InnerSurface>
+        </div>
       </section>
 
       <section className="block enter token-plan-block">
@@ -236,13 +231,7 @@ export default function Overview() {
               const pct = tp ? (tp.remainingPct ?? (tp.totalCredits && tp.remainingCredits !== undefined ? (tp.remainingCredits / tp.totalCredits) * 100 : 0)) : 0;
               if (tp) {
                 return (
-                  <InnerSurface
-                    as="button"
-                    key={c.id}
-                    className="overview-tp-card"
-                    config={resolveInnerCardBackground(settings, c.providerId)}
-                    onClick={() => openDetail(c.id)}
-                  >
+                  <button key={c.id} className="overview-tp-card" onClick={() => openDetail(c.id)}>
                     <div className="otp-head">
                       <ProviderMark providerId={c.providerId} size={38} rounded={12} />
                       <div className="otp-title">
@@ -265,7 +254,7 @@ export default function Overview() {
                       <span>{tp.autoRenew ? "自动续费" : "不自动续费"}</span>
                       {tp.endAt && <span>到期 {formatDate(tp.endAt)}</span>}
                     </div>
-                  </InnerSurface>
+                  </button>
                 );
               }
               const remPct = worst ? Math.max(0, Math.min(100, 100 - worst.usedPct)) : undefined;
@@ -274,7 +263,7 @@ export default function Overview() {
               const planTitle = plan?.name ?? (worst ? `${p.name} · 额度` : bal ? `${p.name} · 按量计费` : `${p.name} · Token Plan`);
               const empty = !snap && !plan && !worst && !bal;
               return (
-                <InnerSurface key={c.id} as="button" config={resolveInnerCardBackground(settings, c.providerId)} className={`overview-tp-card ${empty ? "otp-card-none" : ""}`} onClick={() => openDetail(c.id)}>
+                <button key={c.id} className={`overview-tp-card ${empty ? "otp-card-none" : ""}`} onClick={() => openDetail(c.id)}>
                   <div className="otp-head">
                     <ProviderMark providerId={c.providerId} size={38} rounded={12} />
                     <div className="otp-title">
@@ -331,7 +320,7 @@ export default function Overview() {
                     {plan?.source === "manual" && <span>手动记录</span>}
                     {empty && <span>{c.lastError ? `同步失败：${c.lastError}` : "未购买套餐，或尚未读取到余额与额度"}</span>}
                   </div>
-                </InnerSurface>
+                </button>
               );
             })}
           </div>

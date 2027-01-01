@@ -1032,12 +1032,25 @@ async function initBackend(): Promise<void> {
   loadDisabledPlugins();
   const electronFetch: typeof fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+    const external = (init as RequestInit | undefined)?.signal as AbortSignal | undefined;
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (external) {
+      if (external.aborted) controller.abort();
+      else external.addEventListener("abort", onExternalAbort, { once: true });
+    }
+    // Chromium 网络栈对部分域名（如 status.openai.com、千问 BSS 余额接口）可能长时间挂起或受协议限制失败，
+    // 先给 net.fetch 一个有上限的等待，再由 Node 原生 fetch 兜底，避免同一超时预算被两次尝试耗尽。
+    const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      return await net.fetch(url, init as any) as unknown as Response;
+      return await net.fetch(url, { ...(init as any), signal: controller.signal }) as unknown as Response;
     } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") throw err;
-      // Chromium 网络栈受 CORS/协议限制失败时退回 Node 原生 fetch（如千问 BSS 余额接口）
+      if (external?.aborted) throw err;
+      // 退回 Node 原生 fetch
       return fetch(input as any, init as any);
+    } finally {
+      clearTimeout(timer);
+      external?.removeEventListener("abort", onExternalAbort);
     }
   };
   backend = createLocalBackend({ storage: makeFileStorage(file), key: "tokenlens.vault", execCli, plugins: loadedPlugins, version: app.getVersion(), fetchImpl: electronFetch });

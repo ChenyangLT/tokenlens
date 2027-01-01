@@ -1,4 +1,4 @@
-import type { PluginStatusSource, ServiceStatus, ServiceStatusLevel, StatusReport } from "./types";
+import type { PluginStatusSource, ServiceRecentIncident, ServiceStatus, ServiceStatusLevel, StatusReport } from "./types";
 
 export interface StatusSource {
   id: string;
@@ -42,6 +42,36 @@ export function statusLevelLabel(level: ServiceStatusLevel): string {
     case "maintenance": return "维护中";
     default: return "获取失败";
   }
+}
+
+/** 事件状态的中英文展示，例如「已解决 (resolved)」。 */
+export function incidentStatusLabel(status: string | undefined): string {
+  const raw = String(status ?? "").trim();
+  const key = raw.toLowerCase().replace(/[\s-]+/g, "_");
+  if (!key) return "未知";
+  const labels: Record<string, string> = {
+    resolved: "已解决",
+    completed: "已完成",
+    closed: "已关闭",
+    investigating: "调查中",
+    identified: "已定位",
+    monitoring: "监测中",
+    postmortem: "复盘中",
+    in_progress: "进行中",
+    ongoing: "进行中",
+    active: "进行中",
+    scheduled: "已计划",
+    update: "更新中",
+    updates_scheduled: "已安排更新",
+    update_scheduled: "已安排更新",
+    degraded_performance: "性能下降",
+    partial_outage: "部分中断",
+    major_outage: "严重中断",
+    maintenance: "维护中",
+    open: "处理中",
+  };
+  const zh = labels[key];
+  return zh ? `${zh} (${raw})` : raw;
 }
 
 export function normalizeStatusLevel(raw: unknown): ServiceStatusLevel {
@@ -164,7 +194,10 @@ function parseOpenRouter(source: StatusSource, base: any, json: any, now: Date):
     }
   }
   const description = level === "operational" ? "所有组件运行正常" : title || statusLevelLabel(level);
-  return { ...base, level, description, incident: level === "operational" ? undefined : title || description, updatedAt: updatedAt || now.toISOString() };
+  const service: ServiceStatus = { ...base, level, description, incident: level === "operational" ? undefined : title || description, updatedAt: updatedAt || now.toISOString() };
+  const recent = parseStatusHistory(source, json);
+  if (recent) service.recentIncident = recent;
+  return service;
 }
 
 function parseAliyun(source: StatusSource, base: any, json: any, now: Date): ServiceStatus {
@@ -226,7 +259,31 @@ export async function refreshServiceStatuses(opts: { fetchImpl?: typeof fetch; n
           const text = await res.text();
           let json: any;
           try { json = JSON.parse(text); } catch { return { ...base, level: "unknown", description: "获取失败（返回内容无法解析）" }; }
-          return parseStatusResponse(source, json, now);
+          const service = parseStatusResponse(source, json, now);
+          try {
+            if (source.kind === "openrouter") {
+              const recent = parseStatusHistory(source, json);
+              if (recent) service.recentIncident = recent;
+            } else {
+              const historyUrl = statusHistoryUrl(source, now);
+              if (historyUrl) {
+                let hres: Response;
+                try {
+                  hres = await fetchImpl(historyUrl, { headers: { Accept: "application/json", "Cache-Control": "no-cache" }, signal: ctrl.signal });
+                } catch (directErr) {
+                  const proxyBase = localStatusProxyBase();
+                  if (!proxyBase) throw directErr;
+                  hres = await fetchImpl(proxyBase + encodeURIComponent(historyUrl), { headers: { Accept: "application/json" }, signal: ctrl.signal });
+                }
+                if (hres.ok) {
+                  const historyJson = JSON.parse(await hres.text());
+                  const recent = parseStatusHistory(source, historyJson);
+                  if (recent) service.recentIncident = recent;
+                }
+              }
+            }
+          } catch { /* 最近事件获取失败不影响当前状态 */ }
+          return service;
         } finally { clearTimeout(timer); }
       } catch (err) {
         lastErr = err;
@@ -238,6 +295,114 @@ export async function refreshServiceStatuses(opts: { fetchImpl?: typeof fetch; n
     return { ...base, level: "unknown", description: "获取失败", incident };
   }));
   return { fetchedAt: now.toISOString(), services };
+}
+
+/** 最近事件查询地址：statuspage 的 incidents.json；flashduty 的 change/list（近 90 天）。 */
+export function statusHistoryUrl(source: StatusSource, now: Date): string | null {
+  try {
+    if (source.kind === "statuspage") {
+      return new URL("/api/v2/incidents.json", source.url).toString();
+    }
+    if (source.kind === "flashduty") {
+      const base = source.url.replace(/\/summary\/active(?:\?.*)?$/, "");
+      if (base === source.url) return null;
+      const end = Math.floor(now.getTime() / 1000);
+      const start = end - 90 * 24 * 3600;
+      return `${base}/change/list?start_at_seconds=${start}&end_at_seconds=${end}`;
+    }
+    if (source.kind === "aliyun") {
+      return new URL("/api/status/listHistoryEvent", source.url).toString();
+    }
+  } catch { /* ignore bad url */ }
+  return null;
+}
+
+function isoFromSeconds(value: unknown): string | undefined {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return new Date(n * 1000).toISOString();
+}
+
+function timeValue(value: string | undefined): number {
+  if (!value) return 0;
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : 0;
+}
+
+/** 从历史接口响应里提取最近一条事件（标题、状态、说明、时间）。 */
+export function parseStatusHistory(source: StatusSource, json: any): ServiceRecentIncident | undefined {
+  try {
+    if (source.kind === "statuspage") {
+      const list: any[] = Array.isArray(json?.incidents) ? json.incidents.filter((x: any) => x && typeof x === "object") : [];
+      if (!list.length) return undefined;
+      const sorted = [...list].sort((a, b) => timeValue(b.updated_at || b.created_at) - timeValue(a.updated_at || a.created_at));
+      const inc = sorted[0];
+      const updates: any[] = Array.isArray(inc.incident_updates) ? inc.incident_updates : [];
+      const firstUpdate = updates[0];
+      return {
+        title: textValue(inc, ["name", "title"]) || "状态事件",
+        status: textValue(inc, ["status"]) || "resolved",
+        description: textValue(firstUpdate, ["body", "description"]) || undefined,
+        updatedAt: textValue(inc, ["updated_at", "resolved_at", "created_at"]) || undefined,
+        createdAt: textValue(inc, ["created_at"]) || undefined,
+      };
+    }
+    if (source.kind === "flashduty") {
+      const data = json?.data ?? json;
+      const items: any[] = Array.isArray(data?.items) ? data.items : Array.isArray(json?.items) ? json.items : [];
+      const list = items.filter((x: any) => x && typeof x === "object");
+      if (!list.length) return undefined;
+      const sorted = [...list].sort((a, b) => Number(b.close_at_seconds || b.start_at_seconds || 0) - Number(a.close_at_seconds || a.start_at_seconds || 0));
+      const inc = sorted[0];
+      const updates: any[] = Array.isArray(inc.updates) ? inc.updates : [];
+      const latestUpdate = updates[0];
+      return {
+        title: textValue(inc, ["title", "name", "change_name"]) || "状态事件",
+        status: textValue(inc, ["status", "state"]) || "resolved",
+        description: textValue(inc, ["description"]) || textValue(latestUpdate, ["description"]) || undefined,
+        updatedAt: isoFromSeconds(inc.close_at_seconds) || isoFromSeconds(inc.start_at_seconds) || undefined,
+        createdAt: isoFromSeconds(inc.start_at_seconds) || undefined,
+      };
+    }
+    if (source.kind === "openrouter") {
+      const list: any[] = Array.isArray(json?.incidents) ? json.incidents.filter((x: any) => x && typeof x === "object") : [];
+      if (!list.length) return undefined;
+      const sorted = [...list].sort((a, b) => timeValue(b.lastModifiedAt || b.publishedDate || b.resolvedDate) - timeValue(a.lastModifiedAt || a.publishedDate || a.resolvedDate));
+      const inc = sorted[0];
+      const timeline: any[] = Array.isArray(inc.timeline) ? inc.timeline : [];
+      const latestUpdate = timeline[0];
+      const status = textValue(inc, ["currentStatus", "status"]) || (inc.resolved === true ? "resolved" : (inc.resolvedDate ? "resolved" : "investigating"));
+      return {
+        title: textValue(inc, ["title", "name"]) || textValue(latestUpdate, ["title", "description"]) || textValue(inc, ["description"]) || "状态事件",
+        status,
+        description: textValue(latestUpdate, ["description"]) || textValue(inc, ["description"]) || undefined,
+        updatedAt: textValue(inc, ["lastModifiedAt", "resolvedDate", "publishedDate"]) || undefined,
+        createdAt: textValue(inc, ["publishedDate", "createdAt"]) || undefined,
+      };
+    }
+    if (source.kind === "aliyun") {
+      const data = json?.data ?? json;
+      const list: any[] = Array.isArray(data) ? data.filter((x: any) => x && typeof x === "object") : [];
+      if (!list.length) return undefined;
+      const msTime = (v: unknown): number => {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return n > 1e12 ? n : n * 1000;
+      };
+      const sorted = [...list].sort((a, b) => msTime(b.lastUpdateTime || b.endTime || b.startTime) - msTime(a.lastUpdateTime || a.endTime || a.startTime));
+      const ev = sorted[0];
+      const startMs = msTime(ev.startTime);
+      const endMs = msTime(ev.endTime);
+      return {
+        title: textValue(ev, ["title", "name"]) || "状态事件",
+        status: endMs ? "resolved" : "investigating",
+        description: textValue(ev, ["description", "content"]) || undefined,
+        updatedAt: (msTime(ev.lastUpdateTime || ev.endTime || ev.startTime) ? new Date(msTime(ev.lastUpdateTime || ev.endTime || ev.startTime)).toISOString() : undefined),
+        createdAt: startMs ? new Date(startMs).toISOString() : undefined,
+      };
+    }
+  } catch { /* ignore */ }
+  return undefined;
 }
 
 /** 浏览器预览/开发服务器没有跨域权限时，改走同源的本地状态代理；桌面端与 Android 原生端不会用到。 */

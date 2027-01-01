@@ -8,16 +8,147 @@ export function resolveCardBackground(settings: Settings | undefined, providerId
   return settings.cardBackground || { kind: "default" };
 }
 
-/** 解析软件内部卡片（首页主卡 / 套餐卡 / 账户卡）的主题：服务商覆盖优先，否则使用全局内部主题。 */
-export function resolveInnerCardBackground(settings: Settings | undefined, providerId?: string): CardBackgroundConfig {
-  if (!settings) return { kind: "default" };
-  if (providerId && settings.innerCardBackgrounds && settings.innerCardBackgrounds[providerId]) return settings.innerCardBackgrounds[providerId];
-  return settings.innerCardBackground || { kind: "default" };
-}
-
 export function sameBackground(a: CardBackgroundConfig | undefined, b: CardBackgroundConfig | undefined): boolean {
   if (!a || !b) return false;
   return a.kind === b.kind && a.from === b.from && a.via === b.via && a.to === b.to && a.angle === b.angle && a.speed === b.speed && a.grain === b.grain && a.imageUrl === b.imageUrl && a.opacity === b.opacity && a.text === b.text && JSON.stringify(a.colors ?? []) === JSON.stringify(b.colors ?? []);
+}
+
+function parseHex(hex?: string): [number, number, number] | null {
+  if (!hex) return null;
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  let s = m[1];
+  if (s.length === 3) s = s.split("").map((c) => c + c).join("");
+  const n = parseInt(s, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function toHex(rgb: [number, number, number]): string {
+  return "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+/** 按比例混合两种颜色：ratio 为 a 的占比（0..1）。 */
+function mixHex(a: string, b: string, ratio: number): string {
+  const A = parseHex(a) ?? [244, 241, 234];
+  const B = parseHex(b) ?? [244, 241, 234];
+  const t = Math.min(1, Math.max(0, ratio));
+  return toHex([
+    A[0] * t + B[0] * (1 - t),
+    A[1] * t + B[1] * (1 - t),
+    A[2] * t + B[2] * (1 - t),
+  ]);
+}
+
+function relativeLuminance(hex: string): number {
+  const rgb = parseHex(hex);
+  if (!rgb) return 0.5;
+  const [r, g, b] = rgb.map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function averageHex(colors: string[], fallback = "#F4F1EA"): string {
+  const parsed = colors.map(parseHex).filter((x): x is [number, number, number] => !!x);
+  if (!parsed.length) return fallback;
+  return toHex([
+    parsed.reduce((a, c) => a + c[0], 0) / parsed.length,
+    parsed.reduce((a, c) => a + c[1], 0) / parsed.length,
+    parsed.reduce((a, c) => a + c[2], 0) / parsed.length,
+  ] as [number, number, number]);
+}
+
+export interface AutoCardTheme {
+  tone: "light" | "dark";
+  vars: Record<string, string>;
+}
+
+/**
+ * 0.3.3: 根据「软件背景」自动推导内部卡片（侧栏汇总 / 首页主卡 / 套餐卡 / 账户卡）的配色。
+ * 深色背景用深色微着色卡片 + 浅色文字，亮色背景用暖白微着色卡片 + 深色文字，避免明暗打架。
+ * 默认纸张背景返回 null，沿用应用原有主题。
+ */
+export function deriveAutoCardTheme(settings: Settings | undefined): AutoCardTheme | null {
+  const cfg = settings?.cardBackground;
+  if (!cfg || cfg.kind === "default") return null;
+  const cols = cfg.kind === "solid"
+    ? [cfg.from].filter(Boolean) as string[]
+    : cfg.kind === "animated" && cfg.colors?.length
+      ? cfg.colors.filter(Boolean)
+      : [cfg.from, cfg.via, cfg.to].filter(Boolean) as string[];
+  const accent = averageHex(cols.length ? cols : ["#F4F1EA"]);
+  let tone: "light" | "dark";
+  if (cfg.text === "dark") {
+    tone = "light";
+  } else if (cfg.text === "light") {
+    tone = "dark";
+  } else if (cfg.kind === "image") {
+    tone = "dark";
+  } else if (cfg.kind === "blur") {
+    const alpha = Math.min(1, Math.max(0, cfg.opacity ?? 0.5));
+    const mixed = mixHex(cfg.from || "#FFFFFF", "#F4F1EA", alpha);
+    tone = relativeLuminance(mixed) > 0.34 ? "light" : "dark";
+  } else {
+    const avgLum = cols.length
+      ? cols.reduce((a, c) => a + relativeLuminance(c), 0) / cols.length
+      : relativeLuminance(accent);
+    tone = avgLum > 0.34 ? "light" : "dark";
+  }
+  if (tone === "light") {
+    const cardBg = mixHex("#FDFBF6", accent, 0.86);
+    const cardBg2 = mixHex(cardBg, "#17160F", 0.94);
+    return {
+      tone,
+      vars: {
+        "--auto-card-bg": cardBg,
+        "--auto-card-bg-2": cardBg2,
+        "--auto-card-ink": "#17160F",
+        "--auto-card-muted": "#625E53",
+        "--auto-card-border": "rgba(23,22,15,.12)",
+        "--auto-card-border-strong": "rgba(23,22,15,.22)",
+        "--auto-card-track": mixHex(cardBg, "#17160F", 0.88),
+        "--auto-card-inset": "rgba(23,22,15,.04)",
+        "--auto-card-green-ink": "#3F5F00",
+        "--auto-card-green-soft": "rgba(199,242,78,.30)",
+        "--auto-card-orange": "#B8461D",
+        "--auto-card-orange-soft": "rgba(255,107,61,.15)",
+        "--auto-card-danger": "#C93C33",
+        "--auto-card-danger-soft": "rgba(224,79,69,.12)",
+        "--auto-card-blue": "#3F5BE0",
+        "--auto-card-blue-soft": "rgba(77,107,254,.12)",
+        "--auto-card-shadow": "0 1px 2px rgba(23,22,15,.05), 0 14px 34px -18px rgba(23,22,15,.24)",
+        "--auto-ring-color": "#5F8A00",
+        "--auto-ring-track": "rgba(23,22,15,.12)",
+      },
+    };
+  }
+  const cardBg = mixHex("#17160F", accent, 0.86);
+  const cardBg2 = mixHex(cardBg, "#FFFFFF", 0.92);
+  return {
+    tone,
+    vars: {
+      "--auto-card-bg": cardBg,
+      "--auto-card-bg-2": cardBg2,
+      "--auto-card-ink": "#F4F1EA",
+      "--auto-card-muted": "rgba(244,241,234,.68)",
+      "--auto-card-border": "rgba(244,241,234,.13)",
+      "--auto-card-border-strong": "rgba(244,241,234,.24)",
+      "--auto-card-track": "rgba(255,255,255,.13)",
+      "--auto-card-inset": "rgba(255,255,255,.05)",
+      "--auto-card-green-ink": "#DFFF8F",
+      "--auto-card-green-soft": "rgba(199,242,78,.16)",
+      "--auto-card-orange": "#FFA07E",
+      "--auto-card-orange-soft": "rgba(255,122,77,.18)",
+      "--auto-card-danger": "#FF8B84",
+      "--auto-card-danger-soft": "rgba(255,104,96,.18)",
+      "--auto-card-blue": "#9AAEFF",
+      "--auto-card-blue-soft": "rgba(125,149,255,.18)",
+      "--auto-card-shadow": "0 1px 2px rgba(0,0,0,.35), 0 16px 40px -18px rgba(0,0,0,.55)",
+      "--auto-ring-color": "#C7F24E",
+      "--auto-ring-track": "rgba(255,255,255,.14)",
+    },
+  };
 }
 
 function luminance(hex?: string): number {
@@ -101,19 +232,6 @@ export function CardSurface({ config, as = "div", className, style, children, ..
       )}
       {children}
     </Tag>
-  );
-}
-
-/** 0.3.3: 内部卡片主题外壳。默认（default）时原样渲染标签，不改变原有样式。 */
-export function InnerSurface({ config, as = "div", className, style, children, ...rest }: CardSurfaceProps) {
-  if (!config || config.kind === "default") {
-    const Tag = as as any;
-    return <Tag className={className} style={style} {...rest}>{children}</Tag>;
-  }
-  return (
-    <CardSurface config={config} as={as} className={`inner-surface ${className ?? ""}`} style={style} {...rest}>
-      {children}
-    </CardSurface>
   );
 }
 

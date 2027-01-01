@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, BellRing, CheckCircle2, ChevronDown, ExternalLink, Globe2, RefreshCw, Settings2, SlidersHorizontal, Wrench } from "lucide-react";
-import { STATUS_SOURCES, relativeTime, type ServiceStatus, type ServiceStatusLevel } from "@tokenlens/core";
+import { STATUS_SOURCES, incidentStatusLabel, relativeTime, type ServiceStatus, type ServiceStatusLevel } from "@tokenlens/core";
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { hasProviderIcon } from "./ProviderIcon";
@@ -273,6 +273,17 @@ export function StatusStrip() {
                         {s.incident && s.incident !== s.description && <strong>{s.incident}</strong>}
                         {s.description || (s.incident ? "" : "暂无详细说明")}
                       </p>
+                      {s.recentIncident && (
+                        <div className="sd-recent">
+                          <span className="sd-recent-label">最近事件</span>
+                          <strong className="sd-event-title">{s.recentIncident.title}</strong>
+                          <span className="sd-event-status">事件状态：{incidentStatusLabel(s.recentIncident.status)}</span>
+                          {s.recentIncident.description && s.recentIncident.description !== s.recentIncident.title && (
+                            <p className="sd-event-desc">{s.recentIncident.description}</p>
+                          )}
+                          {s.recentIncident.updatedAt && <span className="sd-event-time">{relativeTime(s.recentIncident.updatedAt, now)}</span>}
+                        </div>
+                      )}
                       <div className="sd-meta">
                         {s.updatedAt && <span>状态时间：{relativeTime(s.updatedAt, now)}</span>}
                         {src?.description && <span>{src.description}</span>}
@@ -298,7 +309,12 @@ export function StatusStrip() {
                   <strong>{openService.name}</strong>
                   <small>{LEVEL_LABEL[openService.level]}{openService.updatedAt ? ` · ${relativeTime(openService.updatedAt, now)}` : ""}</small>
                 </span>
-                <span className="sd-desc">{openService.incident ? `${openService.incident}${openService.description && openService.description !== openService.incident ? ` — ${openService.description}` : ""}` : openService.description}</span>
+                <span className="sd-desc">
+                  {openService.incident ? `${openService.incident}${openService.description && openService.description !== openService.incident ? ` — ${openService.description}` : ""}` : openService.description}
+                  {openService.recentIncident && (
+                    <span className="sd-event-inline">{openService.recentIncident.title} · 事件状态：{incidentStatusLabel(openService.recentIncident.status)}</span>
+                  )}
+                </span>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => openExternal(openService.url)}><ExternalLink size={13} /> 官网</button>
               </div>
             </div>

@@ -19,7 +19,7 @@ import Onboarding from "./components/Onboarding";
 import { ConfirmDialog, ToastHost } from "./components/Dialogs";
 import { Bar, Spinner } from "./components/ui";
 import { StatusStrip } from "./components/StatusStrip";
-import { AppBackdrop } from "./components/CardBackground";
+import { AppBackdrop, deriveAutoCardTheme } from "./components/CardBackground";
 
 const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = [
   { id: "overview", label: "总览", short: "总览", icon: <LayoutGrid size={19} /> },
@@ -371,10 +371,14 @@ export default function App() {
     );
   };
 
+  const autoTheme = deriveAutoCardTheme(data.settings);
   return (
     <>
     <AppBackdrop settings={data.settings} />
-    <div className={`app-shell ${isDesktop() ? "is-desktop" : "is-web"}`}>
+    <div
+      className={`app-shell ${isDesktop() ? "is-desktop" : "is-web"}${autoTheme ? ` auto-cards auto-${autoTheme.tone}` : ""}`}
+      style={autoTheme ? (autoTheme.vars as React.CSSProperties) : undefined}
+    >
       <aside className="sidebar">
         <div className="sidebar-head">
           <Brand onClick={() => setTab("overview")} />
@@ -475,13 +479,13 @@ export default function App() {
               <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>查看更新</button>
             </div>
           )}
-          {(tab === "overview" || tab === "accounts" || tab === "quotas") && <StatusStrip />}
           {tab === "overview" && <Overview />}
           {tab === "accounts" && <Accounts />}
           {tab === "quotas" && <Quotas />}
           {tab === "trends" && <Trends />}
           {tab === "subs" && <Subscriptions />}
           {tab === "settings" && <SettingsPage />}
+          {(tab === "overview" || tab === "accounts" || tab === "quotas") && <StatusStrip />}
           <footer className="page-foot">
           <span>余量 TokenLens · v{appVersion} · 本机存储，无云端账户</span>
             <span className="page-foot-dots"><i /><i /><i /></span>

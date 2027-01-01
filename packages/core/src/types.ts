@@ -344,9 +344,6 @@ export interface Settings {
   /** v3: 卡片背景（全局默认 + 按服务商覆盖） */
   cardBackground: CardBackgroundConfig;
   cardBackgrounds?: Record<string, CardBackgroundConfig>;
-  /** v0.3.3: 内部卡片主题（模型卡 / 账户卡 / 首页主卡，支持毛玻璃模糊） */
-  innerCardBackground?: CardBackgroundConfig;
-  innerCardBackgrounds?: Record<string, CardBackgroundConfig>;
   /** v0.3.3: 装B模式：仅改变本机展示数值，不改动真实账户数据 */
   showOffMode?: boolean;
   showOff?: ShowOffConfig;
@@ -490,6 +487,16 @@ export interface ServiceStatus {
   url: string;
   /** 当前活跃事件标题 */
   incident?: string;
+  /** 最近一条已结束/进行中的事件（用于展开详情） */
+  recentIncident?: ServiceRecentIncident;
+}
+
+export interface ServiceRecentIncident {
+  title: string;
+  status: string;
+  description?: string;
+  updatedAt?: string;
+  createdAt?: string;
 }
 
 export interface StatusReport {

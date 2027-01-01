@@ -42,8 +42,6 @@ export const DEFAULT_SETTINGS: Settings = {
   mobileWidgetCards: true,
   cardBackground: { kind: "default" },
   cardBackgrounds: {},
-  innerCardBackground: { kind: "default" },
-  innerCardBackgrounds: {},
   showOffMode: false,
   showOff: { accounts: {} },
 };
@@ -60,15 +58,14 @@ export function normalizeSettings(input: Partial<Settings> | undefined, base?: S
   for (const [key, value] of Object.entries(src.cardBackgrounds ?? def.cardBackgrounds ?? {})) {
     if (value) cardBackgrounds[key] = normalizeCardBackground(value);
   }
-  const innerBg = normalizeCardBackground(src.innerCardBackground ?? def.innerCardBackground);
-  const innerCardBackgrounds: Record<string, CardBackgroundConfig> = {};
-  for (const [key, value] of Object.entries(src.innerCardBackgrounds ?? def.innerCardBackgrounds ?? {})) {
-    if (value) innerCardBackgrounds[key] = normalizeCardBackground(value);
-  }
   const showOff = normalizeShowOff(src.showOff ?? def.showOff);
+  const { innerCardBackground: _oldInner, innerCardBackgrounds: _oldInners, ...restSrc } = src as Partial<Settings> & {
+    innerCardBackground?: unknown;
+    innerCardBackgrounds?: unknown;
+  };
   return {
     ...def,
-    ...src,
+    ...restSrc,
     notifications: { ...def.notifications, ...(src.notifications ?? {}) },
     widgetProviderIds: Array.isArray(src.widgetProviderIds) ? src.widgetProviderIds : def.widgetProviderIds,
     tipsSeen: Array.isArray(src.tipsSeen) ? src.tipsSeen : def.tipsSeen,
@@ -99,8 +96,6 @@ export function normalizeSettings(input: Partial<Settings> | undefined, base?: S
     mobileWidgetCards: src.mobileWidgetCards ?? def.mobileWidgetCards,
     cardBackground: bg,
     cardBackgrounds,
-    innerCardBackground: innerBg,
-    innerCardBackgrounds,
     showOffMode: src.showOffMode ?? def.showOffMode ?? false,
     showOff,
   };
