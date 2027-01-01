@@ -28,6 +28,12 @@ import org.json.JSONObject;
  * 主屏幕小组件：从 SharedPreferences 读取由 {@link TokenLensWidgetPlugin} 写入的 JSON 载荷，
  * 渲染「全部账户余额 / 健康分 / 在线账户 / 账户或套餐余额行」。
  *
+ * 为保证 OriginOS / HarmonyOS / MIUI 等国产桌面兼容性，整个布局完全静态：
+ * 四个账户行直接写在 widget_tokenlens.xml 中（固定 ID），更新时只使用官方支持的
+ * setTextViewText / setTextViewTextColor / setViewVisibility / setProgressBar /
+ * setOnClickPendingIntent，不使用 addView / removeAllViews 或 setInt 反射调用，
+ * 也不在运行时切换背景资源（三套主题背景通过静态 View 显隐切换）。
+ *
  * 载荷结构与 apps/app/src/mobileWidget.ts 中的 MobileWidgetPayload 保持一致：
  * { theme, currency, hideAmounts, totalBalance, healthScore, activeCount, totalCount, updatedAt,
  *   rows: [{ name, providerId, color, primary, secondary, progress, tone }] }
@@ -49,16 +55,53 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
     /** 4x3 起使用双行富样式行，4x2 使用单行紧凑行。 */
     private static final int RICH_MIN_HEIGHT_DP = 170;
     private static final int DEFAULT_MIN_HEIGHT_DP = 110;
+    private static final int MAX_ROWS = 4;
+    private static final int ROW_COUNT = 4;
+    private static final int COLOR_MARK_TEXT = 0xFFC7F24E;
+
+    private static final int[] BG_IDS = {
+        R.id.widget_bg_dark, R.id.widget_bg_light, R.id.widget_bg_brand
+    };
+    private static final int[] TEXT_IDS = {
+        R.id.widget_brand, R.id.widget_total,
+        R.id.row1_name, R.id.row1_primary,
+        R.id.row2_name, R.id.row2_primary,
+        R.id.row3_name, R.id.row3_primary,
+        R.id.row4_name, R.id.row4_primary,
+        R.id.widget_empty_title
+    };
+    private static final int[] MUTED_IDS = {
+        R.id.widget_brand_sub, R.id.widget_total_label, R.id.widget_online, R.id.widget_updated,
+        R.id.row1_secondary, R.id.row2_secondary, R.id.row3_secondary, R.id.row4_secondary,
+        R.id.widget_empty_hint
+    };
+    private static final int[] ROW_WRAPS = {
+        R.id.row1_wrap, R.id.row2_wrap, R.id.row3_wrap, R.id.row4_wrap
+    };
+    private static final int[] ROW_DOTS = {
+        R.id.row1_dot, R.id.row2_dot, R.id.row3_dot, R.id.row4_dot
+    };
+    private static final int[] ROW_NAMES = {
+        R.id.row1_name, R.id.row2_name, R.id.row3_name, R.id.row4_name
+    };
+    private static final int[] ROW_PRIMARIES = {
+        R.id.row1_primary, R.id.row2_primary, R.id.row3_primary, R.id.row4_primary
+    };
+    private static final int[] ROW_SECONDARIES = {
+        R.id.row1_secondary, R.id.row2_secondary, R.id.row3_secondary, R.id.row4_secondary
+    };
+    private static final int[] ROW_STATUS = {
+        R.id.row1_status, R.id.row2_status, R.id.row3_status, R.id.row4_status
+    };
+    private static final int[] ROW_PROGRESS = {
+        R.id.row1_progress, R.id.row2_progress, R.id.row3_progress, R.id.row4_progress
+    };
 
     private static final Palette PALETTE_DARK = new Palette(
-        R.drawable.widget_bg_dark,
-        R.drawable.widget_mark_lime,
-        0xFF17160F,
-        R.drawable.widget_chip_dark,
-        0xFFC7F24E,
+        "dark",
         0xFFF4F1EA,
         0xFF9B9889,
-        0xFF2B2A1F,
+        0xFFC7F24E,
         0xFFC7F24E,
         0xFFC7F24E,
         0xFFF2B03D,
@@ -66,14 +109,10 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
     );
 
     private static final Palette PALETTE_LIGHT = new Palette(
-        R.drawable.widget_bg_light,
-        R.drawable.widget_mark_ink,
-        0xFFC7F24E,
-        R.drawable.widget_chip_ink,
-        0xFFC7F24E,
+        "light",
         0xFF17160F,
         0xFF77736A,
-        0xFFE3DED1,
+        0xFF5E7F00,
         0xFF5E7F00,
         0xFF5E7F00,
         0xFFB25E00,
@@ -81,57 +120,41 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
     );
 
     private static final Palette PALETTE_BRAND = new Palette(
-        R.drawable.widget_bg_brand,
-        R.drawable.widget_mark_ink,
-        0xFFC7F24E,
-        R.drawable.widget_chip_ink,
-        0xFFC7F24E,
+        "brand",
         0xFF17160F,
         0xFF3F4A1A,
-        0xFFA9CF3C,
         0xFF17160F,
-        0xFF2A3A00,
+        0xFF17160F,
+        0xFF17160F,
         0xFF7A4A00,
         0xFF8F1D12
     );
 
     private static final class Palette {
-        final int bgRes;
-        final int markRes;
-        final int markText;
-        final int chipBgRes;
-        final int chipText;
+        final String bgVariant;
         final int text;
         final int muted;
-        final int divider;
         final int accent;
+        final int health;
         final int ok;
         final int warn;
         final int bad;
 
         Palette(
-            int bgRes,
-            int markRes,
-            int markText,
-            int chipBgRes,
-            int chipText,
+            String bgVariant,
             int text,
             int muted,
-            int divider,
             int accent,
+            int health,
             int ok,
             int warn,
             int bad
         ) {
-            this.bgRes = bgRes;
-            this.markRes = markRes;
-            this.markText = markText;
-            this.chipBgRes = chipBgRes;
-            this.chipText = chipText;
+            this.bgVariant = bgVariant;
             this.text = text;
             this.muted = muted;
-            this.divider = divider;
             this.accent = accent;
+            this.health = health;
             this.ok = ok;
             this.warn = warn;
             this.bad = bad;
@@ -159,6 +182,19 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
     @Override
     public void onEnabled(Context context) {
         updateAllWidgets(context);
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (
+            Intent.ACTION_BOOT_COMPLETED.equals(action) ||
+            Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+        ) {
+            updateAllWidgets(context);
+        }
     }
 
     /**
@@ -222,20 +258,19 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
     ) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_tokenlens);
 
-        views.setInt(R.id.widget_root, "setBackgroundResource", palette.bgRes);
-        views.setInt(R.id.widget_brand_mark, "setBackgroundResource", palette.markRes);
-        views.setTextColor(R.id.widget_brand_mark, palette.markText);
-        views.setTextColor(R.id.widget_brand, palette.text);
-        views.setTextColor(R.id.widget_brand_sub, palette.muted);
-        views.setInt(R.id.widget_health, "setBackgroundResource", palette.chipBgRes);
-        views.setTextColor(R.id.widget_health, palette.chipText);
-        views.setTextColor(R.id.widget_total_label, palette.muted);
-        views.setTextColor(R.id.widget_total, palette.text);
-        views.setTextColor(R.id.widget_online, palette.muted);
-        views.setTextColor(R.id.widget_updated, palette.muted);
-        views.setInt(R.id.widget_divider, "setBackgroundColor", palette.divider);
-        views.setTextColor(R.id.widget_empty_title, palette.text);
-        views.setTextColor(R.id.widget_empty_hint, palette.muted);
+        // 主题背景：三套静态背景只切换显隐，避免部分桌面不支持 setInt(setBackgroundResource)。
+        for (int i = 0; i < BG_IDS.length; i++) {
+            boolean active =
+                (i == 0 && "dark".equals(palette.bgVariant)) ||
+                (i == 1 && "light".equals(palette.bgVariant)) ||
+                (i == 2 && "brand".equals(palette.bgVariant));
+            views.setViewVisibility(BG_IDS[i], active ? View.VISIBLE : View.GONE);
+        }
+
+        views.setTextColor(R.id.widget_brand_mark, COLOR_MARK_TEXT);
+        for (int id : TEXT_IDS) views.setTextColor(id, palette.text);
+        for (int id : MUTED_IDS) views.setTextColor(id, palette.muted);
+        views.setTextColor(R.id.widget_health, palette.health);
 
         boolean hasData = payload != null;
         boolean hideAmounts = hasData && payload.optBoolean("hideAmounts", false);
@@ -279,17 +314,20 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.widget_updated, context.getString(R.string.widget_updated_empty));
         }
 
-        // 账户 / 套餐行
-        views.removeAllViews(R.id.widget_rows);
-        int added = 0;
+        // 账户 / 套餐行：固定 4 行，只改文字、颜色、显隐和进度，不动态增减 View。
         JSONArray rows = hasData ? payload.optJSONArray("rows") : null;
-        if (rows != null) {
-            for (int i = 0; i < rows.length() && added < maxRows; i++) {
-                JSONObject row = rows.optJSONObject(i);
-                if (row == null) continue;
-                views.addView(R.id.widget_rows, buildRow(context, row, palette, rich, hideAmounts));
-                added++;
+        int added = 0;
+        for (int i = 0; i < ROW_COUNT; i++) {
+            JSONObject row = null;
+            if (rows != null && i < rows.length() && i < maxRows) {
+                row = rows.optJSONObject(i);
             }
+            if (row == null) {
+                views.setViewVisibility(ROW_WRAPS[i], View.GONE);
+                continue;
+            }
+            bindRow(views, i, row, palette, rich, hideAmounts, context);
+            added++;
         }
         if (added == 0) {
             views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
@@ -316,36 +354,35 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
-    private static RemoteViews buildRow(
-        Context context,
+    private static void bindRow(
+        RemoteViews views,
+        int index,
         JSONObject row,
         Palette palette,
         boolean rich,
-        boolean hideAmounts
+        boolean hideAmounts,
+        Context context
     ) {
-        int layoutId = rich ? R.layout.widget_tokenlens_row : R.layout.widget_tokenlens_row_compact;
-        RemoteViews views = new RemoteViews(context.getPackageName(), layoutId);
+        views.setViewVisibility(ROW_WRAPS[index], View.VISIBLE);
 
         String name = row.optString("name", "");
         if (TextUtils.isEmpty(name) || TextUtils.isEmpty(name.trim())) name = "—";
-        views.setTextViewText(R.id.row_name, name);
-        views.setTextColor(R.id.row_name, palette.text);
+        views.setTextViewText(ROW_NAMES[index], name);
+        views.setTextColor(ROW_NAMES[index], palette.text);
 
         String primary = row.optString("primary", "");
         if (TextUtils.isEmpty(primary) || TextUtils.isEmpty(primary.trim())) primary = "—";
         if (hideAmounts && looksLikeAmount(primary)) primary = "••••";
-        views.setTextViewText(R.id.row_primary, primary);
-        views.setTextColor(R.id.row_primary, palette.text);
+        views.setTextViewText(ROW_PRIMARIES[index], primary);
+        views.setTextColor(ROW_PRIMARIES[index], palette.text);
 
-        if (rich) {
-            String secondary = row.optString("secondary", "");
-            if (TextUtils.isEmpty(secondary) || TextUtils.isEmpty(secondary.trim())) {
-                views.setViewVisibility(R.id.row_secondary, View.GONE);
-            } else {
-                views.setViewVisibility(R.id.row_secondary, View.VISIBLE);
-                views.setTextViewText(R.id.row_secondary, secondary);
-                views.setTextColor(R.id.row_secondary, palette.muted);
-            }
+        String secondary = row.optString("secondary", "");
+        if (rich && !TextUtils.isEmpty(secondary) && !TextUtils.isEmpty(secondary.trim())) {
+            views.setViewVisibility(ROW_SECONDARIES[index], View.VISIBLE);
+            views.setTextViewText(ROW_SECONDARIES[index], secondary);
+            views.setTextColor(ROW_SECONDARIES[index], palette.muted);
+        } else {
+            views.setViewVisibility(ROW_SECONDARIES[index], View.GONE);
         }
 
         boolean hasProgress = row.has("progress") && !row.isNull("progress");
@@ -368,41 +405,28 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
 
         int statusRes;
         int statusColor;
-        int activeBarId;
         if (TONE_BAD.equals(tone)) {
             statusRes = R.string.widget_status_bad;
             statusColor = palette.bad;
-            activeBarId = R.id.row_progress_bad;
         } else if (TONE_WARN.equals(tone)) {
             statusRes = R.string.widget_status_warn;
             statusColor = palette.warn;
-            activeBarId = R.id.row_progress_warn;
         } else {
             statusRes = R.string.widget_status_ok;
             statusColor = palette.ok;
-            activeBarId = R.id.row_progress_ok;
         }
-        views.setTextViewText(R.id.row_status, context.getString(statusRes));
-        views.setTextColor(R.id.row_status, statusColor);
+        views.setTextViewText(ROW_STATUS[index], context.getString(statusRes));
+        views.setTextColor(ROW_STATUS[index], statusColor);
 
         if (hasProgress) {
-            views.setViewVisibility(R.id.row_progress_container, View.VISIBLE);
-            int[] barIds = { R.id.row_progress_ok, R.id.row_progress_warn, R.id.row_progress_bad };
-            for (int barId : barIds) {
-                if (barId == activeBarId) {
-                    views.setViewVisibility(barId, View.VISIBLE);
-                    views.setProgressBar(barId, 100, progress, false);
-                } else {
-                    views.setViewVisibility(barId, View.GONE);
-                }
-            }
+            views.setViewVisibility(ROW_PROGRESS[index], View.VISIBLE);
+            views.setProgressBar(ROW_PROGRESS[index], 100, progress, false);
         } else {
-            views.setViewVisibility(R.id.row_progress_container, View.GONE);
+            views.setViewVisibility(ROW_PROGRESS[index], View.GONE);
         }
 
-        // 品牌色点：白色圆点 + colorFilter 上色
-        views.setInt(R.id.row_dot, "setColorFilter", parseColor(row.optString("color", ""), palette.accent));
-        return views;
+        // 品牌色点：用 TextView 圆点 + setTextColor，避免 setColorFilter 反射在部分桌面失效。
+        views.setTextColor(ROW_DOTS[index], parseColor(row.optString("color", ""), palette.accent));
     }
 
     private static boolean looksLikeAmount(String text) {
@@ -523,4 +547,3 @@ public class TokenLensWidgetProvider extends AppWidgetProvider {
         return null;
     }
 }
-

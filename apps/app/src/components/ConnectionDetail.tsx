@@ -321,7 +321,7 @@ export default function ConnectionDetail() {
         <section className="detail-section">
           <div className="detail-sec-head"><h3>连接信息</h3></div>
           <ul className="detail-info-list">
-            <li><span><KeyRound size={14} /> 认证方式</span><strong>{({ apikey: "API Key", oauth: "GitHub OAuth 授权", local: "本机登录凭证", manual: "手动记录" } as Record<string, string>)[c.authMode] ?? c.authMode}</strong></li>
+            <li><span><KeyRound size={14} /> 认证方式</span><strong>{({ apikey: "API Key / AccessKey", oauth: "GitHub OAuth 授权", local: "本机登录凭证", manual: "手动记录", cookie: "网页登录 Cookie" } as Record<string, string>)[c.authMode] ?? c.authMode}</strong></li>
             {c.hasSecret && <li><span><ShieldCheck size={14} /> 密钥</span><strong>{c.secretHint ?? "已加密保存"}</strong></li>}
             <li><span><TrendingUp size={14} /> 添加时间</span><strong>{formatDate(c.addedAt, true)}</strong></li>
             <li><span><Clock size={14} /> 数据来源</span><strong>{snap?.sourceLabel ?? "尚未同步"}</strong></li>

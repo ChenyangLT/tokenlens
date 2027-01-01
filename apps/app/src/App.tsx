@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  allQuotas, computeOverview, formatMoney, formatNumber, getProvider, subscriptionList, toDisplay, worstQuota, type ConnectionView,
+  allQuotas, computeOverview, formatMoney, formatNumber, formatPct, getProvider, resolvePlan, subscriptionList, toDisplay, worstQuota, type ConnectionView,
 } from "@tokenlens/core";
 import {
   ArrowUpCircle, ChevronRight, CreditCard, Gauge, LayoutDashboard, LayoutGrid, ListChecks, MonitorOff, Plus, RefreshCw, Settings2, Sparkles, Wallet,
@@ -19,6 +19,7 @@ import Onboarding from "./components/Onboarding";
 import { ConfirmDialog, ToastHost } from "./components/Dialogs";
 import { Bar, Spinner } from "./components/ui";
 import { StatusStrip } from "./components/StatusStrip";
+import { AppBackdrop } from "./components/CardBackground";
 
 const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = [
   { id: "overview", label: "总览", short: "总览", icon: <LayoutGrid size={19} /> },
@@ -49,12 +50,36 @@ export default function App() {
   const {
     data, loading, tab, setTab, refresh, refreshing, refreshingIds, fxRefreshing,
     confirmState, setConfirmState, toasts, dismissToast, addOpen, setAddOpen, openAdd, detailId, openDetail, closeDetail,
+    toast, saveSettings,
   } = useApp();
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [clock, setClock] = useState(() => new Date());
   const bridge = window.tokenlensDesktop;
   const [widgetOn, setWidgetOn] = useState<boolean>(() => bridge?.isWidgetVisible?.() ?? data?.settings.widgetEnabled ?? true);
-  const appVersion = bridge?.versions?.app ?? "0.3.0";
+  const [sidebarW, setSidebarW] = useState<number>(() => {
+    const saved = Number(window.localStorage.getItem("tokenlens.sidebarWidth"));
+    return Number.isFinite(saved) && saved >= 200 && saved <= 440 ? saved : 252;
+  });
+  useEffect(() => {
+    document.documentElement.style.setProperty("--sidebar-w", `${sidebarW}px`);
+    window.localStorage.setItem("tokenlens.sidebarWidth", String(sidebarW));
+  }, [sidebarW]);
+  const startSidebarResize = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarW;
+    const onMove = (ev: PointerEvent) => setSidebarW(Math.max(200, Math.min(440, startW + ev.clientX - startX)));
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.classList.remove("is-resizing-sidebar");
+    };
+    document.body.classList.add("is-resizing-sidebar");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+  const appVersion = bridge?.versions?.app ?? "0.3.2";
   const themeAnim = useRef<{ timers: number[]; overlay: HTMLElement | null; apply: () => void } | null>(null);
   const pointerRef = useRef({ x: 96, y: 72 });
 
@@ -184,8 +209,51 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [addOpen, closeDetail, confirmState, detailId, openAdd, setAddOpen, setConfirmState]);
 
+  // Android 返回键 / 全面屏手势返回：按「确认弹窗 → 添加账户 → 账户详情 → 引导页 → 其他页面 → 主页」顺序逐级关闭；
+  // 回到主页后 2 秒内再按一次才退出 App（主页本身由 MainActivity 调用本函数并读取返回值）。
+  const lastHomeBackRef = useRef(0);
+  useEffect(() => {
+    const handler = (): string => {
+      if (confirmState) { setConfirmState(null); return "handled"; }
+      if (addOpen) { setAddOpen(false); return "handled"; }
+      if (detailId) { closeDetail(); return "handled"; }
+      if (data && data.connections.length === 0 && !data.settings.onboarded) {
+        void saveSettings({ onboarded: true });
+        return "handled";
+      }
+      if (tab !== "overview") {
+        setTab("overview");
+        return "handled";
+      }
+      const now = Date.now();
+      if (now - lastHomeBackRef.current <= 2000) {
+        lastHomeBackRef.current = 0;
+        return "exit";
+      }
+      lastHomeBackRef.current = now;
+      toast("再按一次返回键退出余量", "info");
+      return "handled";
+    };
+    window.__tokenlensHandleBack = handler;
+    return () => {
+      if (window.__tokenlensHandleBack === handler) delete window.__tokenlensHandleBack;
+    };
+  }, [addOpen, closeDetail, confirmState, data, detailId, saveSettings, setAddOpen, setConfirmState, setTab, tab, toast]);
+
   const stats = useMemo(() => {
-    if (!data) return { accountsBadge: 0, quotaBadge: 0, subsBadge: 0, overview: null as ReturnType<typeof computeOverview> | null, quotaTotal: 0, tokenPlans: [] as { conn: ConnectionView; plan: NonNullable<NonNullable<ConnectionView["snapshot"]>["tokenPlan"]> }[] };
+    type SidePlanItem = {
+      conn: ConnectionView;
+      tp: NonNullable<ConnectionView["snapshot"]>["tokenPlan"];
+      plan: ReturnType<typeof resolvePlan>;
+      worst: ReturnType<typeof worstQuota>;
+      bal: NonNullable<ConnectionView["snapshot"]>["balance"];
+      pct?: number;
+      title: string;
+      subtitle: string;
+      amount?: string;
+      unit: string;
+    };
+    if (!data) return { accountsBadge: 0, quotaBadge: 0, subsBadge: 0, overview: null as ReturnType<typeof computeOverview> | null, quotaTotal: 0, planItems: [] as SidePlanItem[] };
     const enabled = data.connections.filter((c) => c.enabled);
     const overview = computeOverview(data.connections, data.settings);
     const quotaList = enabled.flatMap((c) => allQuotas(c));
@@ -194,7 +262,44 @@ export default function App() {
       return q && !q.unlimited && q.usedPct >= 80;
     }).length;
     const subs = subscriptionList(data.connections, data.settings);
-    const tokenPlans = enabled.filter((c) => c.snapshot?.tokenPlan).map((c) => ({ conn: c, plan: c.snapshot!.tokenPlan! }));
+    const hide = data.settings.hideAmounts;
+    const planItems = enabled.map((c) => {
+      const snap = c.snapshot;
+      const tp = snap?.tokenPlan;
+      const quotas = allQuotas(c).filter((q) => !q.unlimited);
+      const worst = worstQuota(c);
+      const plan = resolvePlan(c);
+      const bal = snap?.balance;
+      if (!tp && !worst && !plan && !bal) return null;
+      const provider = getProvider(c.providerId);
+      const providerName = c.providerId === "qwen" ? "Qwen" : provider?.name ?? c.providerId;
+      const pct = tp
+        ? (tp.remainingPct ?? (tp.usedPct !== undefined ? 100 - tp.usedPct : 0))
+        : worst ? Math.max(0, Math.min(100, 100 - worst.usedPct)) : undefined;
+      const title = tp ? `${providerName} Token Plan` : plan?.name ?? (worst ? `${providerName} · ${worst.label}` : `${providerName} · 按量计费`);
+      const edition = tp
+        ? ([tp.edition, tp.specName && tp.specName.length <= 12 && tp.specName !== tp.edition ? tp.specName : null].filter(Boolean).join(" · ") || "Token Plan")
+        : worst
+          ? quotas.slice(0, 2).map((q) => `${q.label} 已用 ${formatPct(q.usedPct)}`).join(" · ")
+          : plan
+            ? (plan.price !== undefined ? `${formatMoney(plan.price, plan.currency ?? "CNY", { hide })}${plan.cycle === "yearly" ? "/年" : "/月"}` : plan.source === "manual" ? "手动记录" : "订阅套餐")
+            : "按实际用量扣费";
+      const remAmount = worst ? (worst.remaining ?? (worst.limit !== undefined && worst.used !== undefined ? worst.limit - worst.used : undefined)) : undefined;
+      const amount = tp
+        ? (hide ? "••••" : formatNumber(tp.remainingCredits ?? 0))
+        : worst && worst.kind !== "percent" && remAmount !== undefined
+          ? (hide ? "••••" : formatNumber(remAmount))
+          : plan?.price !== undefined
+            ? (hide ? "••••" : formatMoney(plan.price, plan.currency ?? "CNY"))
+            : bal ? formatMoney(bal.amount, bal.currency, { hide }) : undefined;
+      const unit = tp
+        ? `剩余${tp.totalCredits !== undefined ? ` / ${hide ? "••••" : formatNumber(tp.totalCredits)}` : ""}`
+        : worst && worst.kind !== "percent" && remAmount !== undefined
+          ? `剩余 ${worst.unit ?? ""}`
+          : plan?.price !== undefined ? "订阅费用" : bal ? "账户余额" : "";
+      return { conn: c, tp, plan, worst, bal, pct, title, subtitle: edition, amount, unit } as SidePlanItem;
+    }).filter((x): x is SidePlanItem => x !== null);
+    planItems.sort((a, b) => (a.tp ? 0 : a.worst || a.plan ? 1 : 2) - (b.tp ? 0 : b.worst || b.plan ? 1 : 2));
     const soon = subs.filter((s) => {
       if (!s.renewAt) return false;
       const diff = new Date(s.renewAt).getTime() - clock.getTime();
@@ -206,7 +311,7 @@ export default function App() {
       subsBadge: soon,
       overview,
       quotaTotal: quotaList.length,
-      tokenPlans,
+      planItems,
     };
   }, [data, clock]);
 
@@ -267,6 +372,8 @@ export default function App() {
   };
 
   return (
+    <>
+    <AppBackdrop settings={data.settings} />
     <div className={`app-shell ${isDesktop() ? "is-desktop" : "is-web"}`}>
       <aside className="sidebar">
         <div className="sidebar-head">
@@ -287,35 +394,41 @@ export default function App() {
               <span>健康分 {stats.overview.health.score}</span>
             </div>
             <div className="ss-tokenplan">
-              <div className="ss-tp-head"><span>Token Plan</span><button className="link-btn" onClick={() => setTab("quotas")}>套餐额度</button></div>
-              {stats.tokenPlans.length > 0 ? stats.tokenPlans.slice(0, 2).map(({ conn, plan }) => {
-                const pct = plan.remainingPct ?? (plan.usedPct !== undefined ? 100 - plan.usedPct : 0);
-                const tone = pct <= 10 ? "danger" : pct <= 25 ? "orange" : "green";
-                const provider = getProvider(conn.providerId);
-                const planName = `${conn.providerId === "qwen" ? "Qwen" : provider?.name ?? conn.providerId} Token Plan`;
-                const edition = [plan.edition, plan.specName && plan.specName.length <= 12 && plan.specName !== plan.edition ? plan.specName : null].filter(Boolean).join(" · ") || "Token Plan";
+              <div className="ss-tp-head"><span>套餐与额度</span><button className="link-btn" onClick={() => setTab("quotas")}>套餐额度</button></div>
+              {stats.planItems.length > 0 ? stats.planItems.map(({ conn, tp, plan, worst, pct, title, subtitle, amount, unit }) => {
+                const tone = pct === undefined ? "muted" : pct <= 15 ? "danger" : pct <= 35 ? "orange" : "green";
                 return (
                   <div key={conn.id} className="ss-tp-item">
-                    <button className="ss-tp-main" onClick={() => openDetail(conn.id)} title="查看 Token Plan 详情">
+                    <button className="ss-tp-main" onClick={() => openDetail(conn.id)} title="查看账户详情">
                       <div className="ss-tp-top">
-                        <div className="ss-tp-title"><strong>{planName}</strong><small>{edition}</small></div>
-                        <span className={`ss-tp-pct tone-${tone}`}>{pct.toFixed(1)}%</span>
+                        <div className="ss-tp-title"><strong>{title}</strong><small>{subtitle}</small></div>
+                        <span className={`ss-tp-pct tone-${tone}`}>{pct !== undefined ? `${pct.toFixed(1)}%` : plan ? "订阅" : "按量"}</span>
                       </div>
-                      <Bar pct={Math.max(0, Math.min(100, pct))} tone={tone} height={5} />
-                      <div className="ss-tp-balance">
-                        <strong>{data.settings.hideAmounts ? "••••" : formatNumber(plan.remainingCredits ?? 0)}</strong>
-                        <span>剩余{plan.totalCredits !== undefined ? ` / ${data.settings.hideAmounts ? "••••" : formatNumber(plan.totalCredits)}` : ""}</span>
-                      </div>
+                      {pct !== undefined && <Bar pct={Math.max(0, Math.min(100, pct))} tone={pct <= 15 ? "danger" : pct <= 35 ? "orange" : "green"} height={5} />}
+                      {amount !== undefined && (
+                        <div className="ss-tp-balance">
+                          <strong>{amount}</strong>
+                          <span>{unit}</span>
+                        </div>
+                      )}
                     </button>
-                    <dl className="ss-tp-meta">
-                      <div><dt>购买时间</dt><dd>{fullDateTime(plan.startAt)}</dd></div>
-                      <div><dt>到期时间</dt><dd>{fullDateTime(plan.endAt)}</dd></div>
-                      <div><dt>剩余天数</dt><dd>{plan.remainingDays !== undefined ? `${plan.remainingDays} 天` : "—"} · {plan.autoRenew === undefined ? "—" : plan.autoRenew ? "自动续费" : "手动续费"}</dd></div>
-                    </dl>
+                    {tp && (
+                      <dl className="ss-tp-meta">
+                        <div><dt>购买时间</dt><dd>{fullDateTime(tp.startAt)}</dd></div>
+                        <div><dt>到期时间</dt><dd>{fullDateTime(tp.endAt)}</dd></div>
+                        <div><dt>剩余天数</dt><dd>{tp.remainingDays !== undefined ? `${tp.remainingDays} 天` : "—"} · {tp.autoRenew === undefined ? "—" : tp.autoRenew ? "自动续费" : "手动续费"}</dd></div>
+                      </dl>
+                    )}
+                    {!tp && (plan?.renewAt || worst?.resetAt) && (
+                      <dl className="ss-tp-meta">
+                        {plan?.renewAt && <div><dt>续费时间</dt><dd>{fullDateTime(plan.renewAt)}</dd></div>}
+                        {worst?.resetAt && <div><dt>{worst.label}重置</dt><dd>{fullDateTime(worst.resetAt)}</dd></div>}
+                      </dl>
+                    )}
                   </div>
                 );
               }) : (
-                <button className="ss-tp-empty" onClick={() => openAdd({ providerId: "qwen" })}>连接千问 Token Plan，和余额放在一起看 <ChevronRight size={13} /></button>
+                <button className="ss-tp-empty" onClick={() => openAdd()}>连接账号后，套餐和余额会放在一起显示 <ChevronRight size={13} /></button>
               )}
             </div>
             <button className="ss-detail" onClick={() => setTab("overview")}>查看总览 <ChevronRight size={13} /></button>
@@ -339,6 +452,7 @@ export default function App() {
           </div>
         </nav>
       </aside>
+      <div className="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="拖动调整侧栏宽度" title="拖动调整侧栏宽度" onPointerDown={startSidebarResize} />
 
       <div className="main-col">
         <header className="mobile-top">
@@ -395,5 +509,6 @@ export default function App() {
       )}
       <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </div>
+    </>
   );
 }

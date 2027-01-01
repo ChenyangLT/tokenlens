@@ -7,7 +7,7 @@ import { hasProviderIcon } from "./ProviderIcon";
 import { ProviderMark, Spinner, useNow } from "./ui";
 
 const LEVEL_LABEL: Record<ServiceStatusLevel, string> = {
-  operational: "正常", degraded: "性能下降", outage: "服务中断", maintenance: "维护中", unknown: "待确认",
+  operational: "正常", degraded: "性能下降", outage: "服务中断", maintenance: "维护中", unknown: "获取失败",
 };
 
 function levelIcon(level: ServiceStatusLevel) {
@@ -158,7 +158,7 @@ export function StatusStrip() {
           <span className={`status-live ${trouble.length ? "warn" : ""}`}><span /></span>
           <strong>平台状态</strong>
           <span className="ss-count">
-            {!enabled ? "监控已关闭" : services.length === 0 ? (busy ? "正在检测…" : "等待检测") : trouble.length ? `${trouble.length} 个平台异常` : pending.length ? `${pending.length} 个平台待确认` : "全部运行正常"}
+            {!enabled ? "监控已关闭" : services.length === 0 ? (busy ? "正在检测…" : "等待检测") : trouble.length ? `${trouble.length} 个平台异常` : pending.length ? `${pending.length} 个平台获取失败` : "全部运行正常"}
           </span>
           {data?.statuses?.fetchedAt && enabled && services.length > 0 && <span className="ss-time">更新于 {relativeTime(data.statuses.fetchedAt, now)}</span>}
           <ChevronDown size={13} className="ss-title-caret" style={{ transform: manageOpen ? "rotate(180deg)" : undefined }} />

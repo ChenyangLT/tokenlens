@@ -46,7 +46,7 @@ export function buildDemoData(now: Date = new Date(), base: Partial<Settings> = 
     {
       id: "demo_qwen", providerId: "qwen", authMode: "cookie", label: "通义千问 Qwen", secret: "demo-cookie", enabled: true, addedAt: iso(daysAgo(34)), lastSyncAt: at, meta: {},
       snapshot: {
-        fetchedAt: at, status: "ok", plan: { name: "千问 Token Plan Lite", source: "api" },
+        fetchedAt: at, status: "ok", balance: { amount: 12.34, currency: "CNY" }, plan: { name: "千问 Token Plan Lite", source: "api" },
         quotas: [{ id: "monthly", label: "月度额度", windowLabel: "计费周期", kind: "credits", category: "monthly", usedPct: 5.54, used: 1108.53, limit: 20000, resetAt: new Date(now.getFullYear(), now.getMonth() + 1, 0, 0, 0).toISOString(), note: "剩余 18,891.47 Credits" }],
         tokenPlan: {
           region: "cn-beijing", edition: "个人版 · Lite 套餐", instanceCode: "sfm_tokenplansolo_public_cn-demo01", status: "生效中", specCode: "lite", specName: "千问 Token Plan Lite",
@@ -154,6 +154,7 @@ export function buildDemoData(now: Date = new Date(), base: Partial<Settings> = 
     const orNow = i === 0 ? 23.6 : Number(openrouterBal.toFixed(2));
     history.push({ id: uid("h"), connectionId: "demo_deepseek", providerId: "deepseek", at: iso(d), balance: { amount: dsNow, currency: "CNY" }, todaySpend: { amount: Number(dsSpend.toFixed(2)), currency: "CNY" } });
     history.push({ id: uid("h"), connectionId: "demo_openrouter", providerId: "openrouter", at: iso(d), balance: { amount: orNow, currency: "USD" }, todaySpend: { amount: Number(orSpend.toFixed(2)), currency: "USD" } });
+    history.push({ id: uid("h"), connectionId: "demo_qwen", providerId: "qwen", at: iso(d), balance: { amount: 12.34, currency: "CNY" } });
     if (i < 15) {
       history.push({ id: uid("h"), connectionId: "demo_kimi", providerId: "kimi-code", at: iso(d), quotaSig: `${30 + Math.round(rand() * 40)}/${45 + Math.round(rand() * 25)}` });
       history.push({ id: uid("h"), connectionId: "demo_claude", providerId: "claude-code", at: iso(d), quotaSig: `${20 + Math.round(rand() * 30)}/${55 + Math.round(rand() * 30)}` });

@@ -385,7 +385,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     id: "qwen",
     name: "通义千问 Qwen",
     nameEn: "Alibaba Qwen / Bailian",
-    tagline: "千问 Token Plan / Coding Plan：5 小时、每周、每月额度",
+    tagline: "千问 Token Plan / Coding Plan 额度与账户余额",
     color: "#6B4EFF",
     bg: "#EFECFF",
     icon: "qwen",
@@ -394,7 +394,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     docsUrl: "https://help.aliyun.com/zh/model-studio/",
     methods: ["cookie", "local", "apikey", "manual"],
     tags: ["国内", "编程套餐", "Token Plan"],
-    supports: ["quota"],
+    supports: ["quota", "balance"],
     fields: [
       { key: "cli", label: "本机 CLI（CLI 方式）", type: "select", options: [{ value: "qianwen", label: "千问 CLI（qianwen）" }, { value: "bl", label: "百炼 CLI（bl）" }], defaultValue: "qianwen", help: "桌面端读取本机 CLI 登录态，无需 API Key；未登录时先在终端执行 qianwen login 或 bl login。" },
       { key: "accessKeyId", label: "阿里云 Access Key ID（AK 方式填）", placeholder: "LTAI...", help: "API Key 方式下请填写阿里云 AccessKey ID，密钥填 Access Key Secret；本机 ~/.aliyun/config.json 可被桌面端自动发现。" },
@@ -603,15 +603,28 @@ export const PROVIDERS: ProviderDefinition[] = [
     id: "volcengine",
     name: "火山方舟",
     nameEn: "Volcengine Ark",
-    tagline: "手动记录火山引擎 Coding Plan / 资源包订阅",
+    tagline: "用火山引擎 AK/SK 自动读取 Coding Plan / Agent Plan 套餐额度",
     color: "#1664FF",
     bg: "#EAF1FF",
     icon: "volcengine",
     website: "https://www.volcengine.com/product/ark",
     consoleUrl: "https://console.volcengine.com/ark",
-    methods: ["manual"],
+    methods: ["apikey", "manual"],
     tags: ["国内", "编程套餐", "订阅"],
     supports: ["quota"],
+    fields: [
+      { key: "accessKeyId", label: "AccessKey ID", placeholder: "AK...", help: "火山引擎控制台 → 访问控制 → 密钥管理，创建或查看 AccessKey。", required: true },
+      { key: "planType", label: "套餐类型", type: "select", defaultValue: "auto", options: [
+        { value: "auto", label: "自动识别（先 Coding Plan，再 Agent Plan）" },
+        { value: "coding", label: "Coding Plan" },
+        { value: "agent", label: "Agent Plan" },
+      ], help: "一般保持自动即可；两种套餐接口结构不同。" },
+    ],
+    secretLabel: "AccessKey Secret",
+    secretHelp: "填写火山引擎 AccessKey Secret（不是方舟 API Key）。AK/SK 只保存在本机，用于调用 GetCodingPlanUsage / GetAgentPlanAFPUsage。",
+    envVars: ["VOLC_ARK_ACCESS_KEY_ID", "VOLC_ARK_ACCESS_KEY_SECRET", "VOLC_ACCESS_KEY_ID", "VOLC_ACCESS_KEY_SECRET", "ARK_ACCESS_KEY_ID", "ARK_ACCESS_KEY_SECRET"],
+    badge: "官方接口",
+    autoHint: "读取方舟 Coding Plan / Agent Plan 各窗口已用与剩余额度",
     plans: [
       { id: "coding-lite", name: "火山方舟 Coding Plan Lite", price: 40, currency: "CNY", cycle: "monthly", tagline: "参考价，可修改" },
       { id: "coding-pro", name: "火山方舟 Coding Plan Pro", price: 200, currency: "CNY", cycle: "monthly", tagline: "参考价，可修改" },
@@ -722,6 +735,15 @@ export const PROVIDER_MAP: Record<string, ProviderDefinition> = Object.fromEntri
 
 export function getProvider(id: string): ProviderDefinition {
   return PROVIDER_MAP[id] ?? PROVIDER_MAP.custom;
+}
+
+/** 该服务商是否提供 Token Plan（与普通 Coding Plan 额度区分）。 */
+export function supportsTokenPlan(providerId: string): boolean {
+  try {
+    return getProvider(providerId).tags.includes("Token Plan");
+  } catch {
+    return false;
+  }
 }
 
 /** v3: 注册插件提供的服务商定义 */

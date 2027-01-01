@@ -23,6 +23,7 @@ import {
 } from "../http";
 import { getProvider } from "./definitions";
 import { ALIYUN_BALANCE_ENDPOINT, QWEN_TOKEN_ENDPOINT, QWEN_USAGE_ENDPOINT, QWEN_USAGE_FORM, signAliyunRequest } from "../aliyun";
+import { VOLCENGINE_ARK_REGION, signVolcengineRequest } from "../volcengine";
 
 export interface CliResult {
   ok: boolean;
@@ -1489,6 +1490,7 @@ async function qwenAk(record: ConnectionRecord, ctx: AdapterContext): Promise<Us
 
 // ── Qwen Token Plan individual (console cookie) ─────────────────────────────
 const QWEN_INFO_URL = "https://platform-home.qianwenai.com/tool/user/info.json";
+const QWEN_HOME_API_URL = "https://platform-home.qianwenai.com/data/api.json";
 const QWEN_API_URL = "https://cn-beijing-cs-data.qianwenai.com/data/api.json";
 const QWEN_REFERER = "https://platform.qianwenai.com/home/analytics/token-plan/individual?region=cn-beijing";
 const QWEN_API_USAGE = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
@@ -1594,9 +1596,45 @@ async function qwenCookie(record: ConnectionRecord, ctx: AdapterContext): Promis
     try { return await callApi(api, data); } catch { return null; }
   };
 
-  const usageRaw = await callApi(QWEN_API_USAGE);
-  const parsed = parseQwenUsage(usageRaw, { ratio: true });
-  if (!parsed) throw new ProviderError("parse", "千问控制台未返回 Token Plan 额度窗口（可能未订阅个人版 Token Plan，或接口字段已调整）。");
+  // Token Plan 用量窗口：未订阅套餐时接口可能报错或返回空，不阻断余额读取。
+  let usageRaw: any = null;
+  let usageErrorMessage = "";
+  try {
+    usageRaw = await callApi(QWEN_API_USAGE);
+  } catch (err) {
+    usageErrorMessage = err instanceof Error ? err.message : "读取 Token Plan 用量失败";
+  }
+  const parsed = usageRaw ? parseQwenUsage(usageRaw, { ratio: true }) : null;
+
+  // 阿里云 BSS 账户可用余额（与千问控制台「余额」一致）
+  let balance: Money | undefined;
+  let balanceErrorMessage = "";
+  try {
+    const balAction = "GetBillingAccountAvailableAmount";
+    const balQs = new URLSearchParams({ product: "BssOpenAPI-V3", action: balAction, _t: String(nowMs()) }).toString();
+    const balBody = new URLSearchParams({ product: "BssOpenAPI-V3", action: balAction, sec_token: secToken, region: "cn-beijing", params: "{}" }).toString();
+    const balRes = await httpRequest(QWEN_HOME_API_URL + "?" + balQs, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/x-www-form-urlencoded", "cache-control": "no-cache, no-store, max-age=0", pragma: "no-cache" },
+      body: balBody, timeoutMs: timeout(ctx),
+    }, ctx.fetchImpl);
+    if (!balRes.ok) throw describeHttpError(balRes, "千问余额");
+    const raw = balRes.data ?? {};
+    const e = raw.env ?? raw;
+    const code = e?.code !== undefined ? String(e.code) : raw.code !== undefined ? String(raw.code) : "";
+    if (raw.successResponse === false || e?.successResponse === false || (code !== "" && code !== "200" && code !== "0")) {
+      throw new ProviderError("upstream", "千问余额接口返回错误：" + qwenApiErrorText(raw));
+    }
+    const bd = raw.data ?? e?.data ?? raw;
+    const amount = num(bd?.AvailableAmount);
+    if (amount === undefined) throw new ProviderError("parse", "千问余额接口未返回可用余额。");
+    balance = { amount, currency: String(bd?.Currency || "CNY") };
+  } catch (err) {
+    balanceErrorMessage = err instanceof Error ? err.message : "读取千问余额失败";
+  }
+  if (!parsed && !balance) {
+    throw new ProviderError("parse", "千问控制台未返回 Token Plan 额度窗口，也未读取到账户余额。" + (usageErrorMessage || balanceErrorMessage ? "（" + (balanceErrorMessage || usageErrorMessage) + "）" : "可能未订阅个人版 Token Plan，或接口字段已调整。"));
+  }
 
   // 计算控制台同样的北京时间 7 天窗口（endTime 为次日 0 点）
   const DAY = 86400000;
@@ -1756,49 +1794,53 @@ async function qwenCookie(record: ConnectionRecord, ctx: AdapterContext): Promis
     }
   }
 
-  const monthlyQuota = parsed.quotas.find((q) => q.id === "monthly");
-  const usedCredits = monthlyQuota?.used ?? parsed.monthlyUsed;
-  const totalCredits = monthlyQuota?.limit ?? parsed.monthlyTotal;
-  const remainingCredits = totalCredits !== undefined && usedCredits !== undefined ? Math.max(0, totalCredits - usedCredits) : undefined;
-  const usedPct = monthlyQuota?.usedPct;
-  const remainingPct = usedPct !== undefined ? Math.max(0, 100 - usedPct) : totalCredits && usedCredits !== undefined ? Math.max(0, 100 - (usedCredits / totalCredits) * 100) : undefined;
-
-  const tokenPlan: TokenPlanDetail = {
-    region: "cn-beijing",
-    edition: "个人版",
-    instanceCode: sd?.instanceCode !== undefined ? String(sd.instanceCode) : undefined,
-    status: statusText,
-    statusCode,
-    specCode: specCode || undefined,
-    specName,
-    startAt,
-    endAt,
-    remainingDays,
-    autoRenew,
-    updatedAt: nowIso(ctx),
-    remainingCredits,
-    usedCredits,
-    totalCredits,
-    remainingPct,
-    usedPct,
-    resetAt: monthlyQuota?.resetAt,
-    quotaConfig,
-    addons,
-    addonTotal,
-    dailyUsage,
-    usageUnit,
-    models,
-    modelTotal,
-  };
-
   const notes: string[] = [];
-  if (remainingDays !== undefined) notes.push("套餐剩余 " + remainingDays + " 天。");
-  if (usedCredits !== undefined && totalCredits !== undefined && totalCredits > 0) {
-    notes.push("本月已用 " + Math.round(usedCredits * 100) / 100 + " / " + totalCredits + " Credits。");
+  let tokenPlan: TokenPlanDetail | undefined;
+  if (parsed) {
+    const monthlyQuota = parsed.quotas.find((q) => q.id === "monthly");
+    const usedCredits = monthlyQuota?.used ?? parsed.monthlyUsed;
+    const totalCredits = monthlyQuota?.limit ?? parsed.monthlyTotal;
+    const remainingCredits = totalCredits !== undefined && usedCredits !== undefined ? Math.max(0, totalCredits - usedCredits) : undefined;
+    const usedPct = monthlyQuota?.usedPct;
+    const remainingPct = usedPct !== undefined ? Math.max(0, 100 - usedPct) : totalCredits && usedCredits !== undefined ? Math.max(0, 100 - (usedCredits / totalCredits) * 100) : undefined;
+    tokenPlan = {
+      region: "cn-beijing",
+      edition: "个人版",
+      instanceCode: sd?.instanceCode !== undefined ? String(sd.instanceCode) : undefined,
+      status: statusText,
+      statusCode,
+      specCode: specCode || undefined,
+      specName,
+      startAt,
+      endAt,
+      remainingDays,
+      autoRenew,
+      updatedAt: nowIso(ctx),
+      remainingCredits,
+      usedCredits,
+      totalCredits,
+      remainingPct,
+      usedPct,
+      resetAt: monthlyQuota?.resetAt,
+      quotaConfig,
+      addons,
+      addonTotal,
+      dailyUsage,
+      usageUnit,
+      models,
+      modelTotal,
+    };
+    if (remainingDays !== undefined) notes.push("套餐剩余 " + remainingDays + " 天。");
+    if (usedCredits !== undefined && totalCredits !== undefined && totalCredits > 0) {
+      notes.push("本月已用 " + Math.round(usedCredits * 100) / 100 + " / " + totalCredits + " Credits。");
+    }
+  } else {
+    notes.push("未查询到千问 Token Plan 套餐（未订阅或接口未返回额度窗口）。");
   }
+  if (balance) notes.push("账户可用余额 " + balance.amount + " " + balance.currency + "。");
   return baseSnapshot(ctx, "千问 Token Plan 控制台接口", {
-    plan: { id: specCode || undefined, name: planName, source: "api", renewAt },
-    quotas: parsed.quotas, notes, tokenPlan,
+    plan: parsed ? { id: specCode || undefined, name: planName, source: "api", renewAt } : undefined,
+    quotas: parsed ? parsed.quotas : [], balance, notes, tokenPlan,
   });
 }
 
@@ -2240,6 +2282,124 @@ async function commandCode(record: ConnectionRecord, ctx: AdapterContext): Promi
 
 
 export async function refreshConnection(record: ConnectionRecord, ctx: AdapterContext = {}): Promise<UsageSnapshot> {
+const VOLC_ACTIONS: Record<string, string> = { coding: "GetCodingPlanUsage", agent: "GetAgentPlanAFPUsage" };
+
+function volcWindowLabel(raw: string): string {
+  const key = raw.toLowerCase().replace(/[\s_-]+/g, "");
+  if (key === "5h" || key === "5hour" || key === "fivehour") return "5 小时";
+  if (key === "daily" || key === "day" || key === "24h") return "每日";
+  if (key === "weekly" || key === "week") return "每周";
+  if (key === "monthly" || key === "month") return "每月";
+  if (key === "session" || key === "current") return "当前会话";
+  return raw || "套餐";
+}
+
+function parseVolcengineUsage(data: any): { planId: string; planName: string; quotas: QuotaWindow[] } | null {
+  const root = data && typeof data === "object" ? data : {};
+  const result = root.Result && typeof root.Result === "object" ? root.Result : root;
+  const quotas: QuotaWindow[] = [];
+  const afpWindows: Array<[string, string, string]> = [
+    ["AFPFiveHour", "afp-5h", "5 小时额度"],
+    ["AFPWeekly", "afp-weekly", "每周额度"],
+    ["AFPMonthly", "afp-monthly", "每月额度"],
+  ];
+  for (const [key, id, label] of afpWindows) {
+    const item = result[key];
+    if (!item || typeof item !== "object") continue;
+    const limit = num(item.Quota);
+    const used = num(item.Used);
+    const resetMs = num(item.ResetTime);
+    const usedPct = limit && limit > 0 ? clampPct(((used ?? 0) / limit) * 100) : used && used > 0 ? 100 : 0;
+    const q: QuotaWindow = {
+      id,
+      label,
+      kind: limit !== undefined ? "credits" : "percent",
+      usedPct,
+      resetAt: resetMs && resetMs > 0 ? toIso(resetMs) : undefined,
+    };
+    if (limit !== undefined) q.limit = limit;
+    if (used !== undefined) q.used = used;
+    if (limit !== undefined) q.unit = "Credits";
+    quotas.push(q);
+  }
+  if (quotas.length) {
+    return { planId: "agent-plan", planName: "火山方舟 Agent Plan", quotas };
+  }
+  const usage = Array.isArray(result.QuotaUsage) ? result.QuotaUsage : [];
+  for (let i = 0; i < usage.length; i++) {
+    const item = usage[i];
+    if (!item || typeof item !== "object") continue;
+    const rawLevel = String(item.Level ?? item.level ?? "plan");
+    const usedPct = clampPct(num(item.Percent ?? item.percent) ?? 0);
+    const resetSec = num(item.ResetTimestamp ?? item.resetTimestamp ?? item.ResetTime);
+    quotas.push({
+      id: `coding-${i}-${rawLevel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      label: `${volcWindowLabel(rawLevel)}额度`,
+      kind: "percent",
+      usedPct,
+      resetAt: resetSec && resetSec > 0 ? toIso(resetSec) : undefined,
+    });
+  }
+  if (quotas.length) {
+    return { planId: "coding-plan", planName: "火山方舟 Coding Plan", quotas };
+  }
+  return null;
+}
+
+async function volcengine(record: ConnectionRecord, ctx: AdapterContext): Promise<UsageSnapshot> {
+  const rawSecret = requireSecret(record);
+  let accessKeyId = record.meta.accessKeyId?.trim() ?? "";
+  let accessKeySecret = rawSecret;
+  if (!accessKeyId && rawSecret.includes(":")) {
+    const idx = rawSecret.indexOf(":");
+    accessKeyId = rawSecret.slice(0, idx).trim();
+    accessKeySecret = rawSecret.slice(idx + 1).trim();
+  }
+  if (!accessKeyId || !accessKeySecret) {
+    throw new ProviderError("config", "缺少火山方舟 AccessKey ID / AccessKey Secret，请在连接中填写 AccessKey ID 并重新粘贴 Secret。", { hint: "在火山引擎控制台「访问控制 → 密钥管理」创建 AK/SK，并确认已开通方舟 Coding Plan 或 Agent Plan。" });
+  }
+  const requested = (record.meta.planType ?? "auto").trim().toLowerCase();
+  const order = requested === "coding" ? ["coding"] : requested === "agent" ? ["agent"] : ["coding", "agent"];
+  const region = record.meta.region?.trim() || VOLCENGINE_ARK_REGION;
+  let lastError: unknown;
+  for (const type of order) {
+    const signed = await signVolcengineRequest({ accessKeyId, accessKeySecret, action: VOLC_ACTIONS[type], region, now: ctx.now });
+    const res = await httpRequest(signed.url, { method: signed.method, headers: signed.headers, body: signed.body, timeoutMs: timeout(ctx) }, ctx.fetchImpl);
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        lastError = new ProviderError("auth", "火山方舟认证失败：AccessKey 无效、已禁用或没有读取套餐用量的权限。", { status: res.status, hint: (res.text || "").slice(0, 200) || undefined });
+        break;
+      }
+      lastError = describeHttpError(res, "火山方舟");
+      continue;
+    }
+    const apiError = res.data?.ResponseMetadata?.Error;
+    if (apiError && typeof apiError === "object") {
+      const code = String(apiError.Code ?? apiError.code ?? "Error");
+      const message = String(apiError.Message ?? apiError.message ?? "");
+      const authLike = /auth|credential|signature|accessdenied|forbidden|unauthorized/i.test(code);
+      lastError = new ProviderError(authLike ? "auth" : "upstream", `火山方舟返回错误 ${code}${message ? "：" + message.slice(0, 180) : ""}`);
+      if (authLike) break;
+      continue;
+    }
+    const parsed = parseVolcengineUsage(res.data);
+    if (!parsed) {
+      lastError = new ProviderError("parse", "火山方舟未返回可识别的套餐额度，可能当前账号未订阅 Coding Plan / Agent Plan 或接口已调整。");
+      continue;
+    }
+    return baseSnapshot(ctx, `火山方舟 ${parsed.planName} 用量接口`, {
+      plan: { id: parsed.planId, name: parsed.planName, source: "api" },
+      quotas: parsed.quotas,
+      notes: [
+        "额度来自火山方舟 AK/SK 调用的套餐用量接口；不包含按量计费账单余额。",
+        type === "agent" ? "使用 Agent Plan 额度接口（5 小时 / 每周 / 每月）。" : "使用 Coding Plan 额度接口（窗口由官方 Level 返回）。",
+      ],
+    });
+  }
+  throw lastError ?? new ProviderError("parse", "火山方舟额度查询失败。");
+}
+
+
   if (record.authMode === "manual") return manualSnapshot(record, ctx);
   switch (record.providerId) {
     case "deepseek": return record.authMode === "cookie" ? deepseekCookie(record, ctx) : deepseek(record, ctx);
@@ -2259,6 +2419,7 @@ export async function refreshConnection(record: ConnectionRecord, ctx: AdapterCo
     case "aliyun": return aliyun(record, ctx);
     case "baidu-qianfan": return baiduQianfan(record, ctx);
     case "mimo": return mimo(record, ctx);
+    case "volcengine": return volcengine(record, ctx);
     case "tokenrhythm": return tokenRhythm(record, ctx);
     case "factory": return factory(record, ctx);
     case "cline": return cline(record, ctx);

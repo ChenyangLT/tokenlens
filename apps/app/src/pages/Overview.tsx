@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from "react";
-import type { ConnectionView } from "@tokenlens/core";
+import type { ConnectionRecord, ConnectionView } from "@tokenlens/core";
 import {
   buildInsights, buildSeries, computeOverview, countdown, currentMonthSpendByDay, displayAmountCny, formatMoney, formatNumber, formatPct,
   getProvider, greeting, monthlySubscriptionCny, providerBreakdown, relativeTime, resolvePlan, shortDate, subscriptionList, toCny, toDisplay, worstQuota, allQuotas, formatDate, estimateRunwayText,
-  peakStatuses, peakDescription, formatCountdown, formatCountdownCompact, resolveTimeZone, TIBO_X_URL,
+  peakStatuses, peakDescription, formatCountdown, formatCountdownCompact, resolveTimeZone, TIBO_X_URL, effectiveSnapshot,
 } from "@tokenlens/core";
 import {
   AlertTriangle, ArrowRight, ArrowUpRight, CalendarClock, Check, ChevronRight, Clock, CreditCard, Gauge, Info, PiggyBank, Plus, RefreshCw,
@@ -12,7 +12,6 @@ import {
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { Bar, CountUp, EmptyState, PageHead, ProviderMark, Ring, SectionHead, Segmented, Tag, TrendChart, useNow } from "../components/ui";
-import { CardSurface, resolveCardBackground } from "../components/CardBackground";
 
 export function useOverviewData() {
   const { data } = useApp();
@@ -60,6 +59,7 @@ export default function Overview() {
   const { data, refresh, refreshing, openAdd, setTab, openDetail } = ctx;
   const { connections, settings, overview, breakdown, series, insights, subs } = useOverviewData();
   const [chartDays, setChartDays] = useState<7 | 14 | 30>(14);
+  const [spendProvider, setSpendProvider] = useState<string>("all");
   const now = useNow(1000);
   const [radarBusy, setRadarBusy] = useState(false);
   const { refreshRadar } = ctx;
@@ -89,15 +89,46 @@ export default function Overview() {
   const moneyFmt = (n: number) => formatMoney(n, currency, { hide });
   const cnyFmt = (n: number) => formatMoney(n, "CNY", { hide });
 
-  const spendSeries = useMemo(() => series.slice(-chartDays).map((p) => ({ label: shortDate(p.date), value: p.spendCny })), [series, chartDays]);
+  const spendPlatforms = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const c of connections) {
+      if (!c.enabled || seen.has(c.providerId)) continue;
+      seen.set(c.providerId, c.providerId === "qwen" ? "Qwen" : getProvider(c.providerId).name);
+    }
+    return [...seen.entries()].map(([id, name]) => ({ id, name }));
+  }, [connections]);
+  const activeSpendProvider = spendProvider !== "all" && spendPlatforms.some((p) => p.id === spendProvider) ? spendProvider : "all";
+  const activeSpendName = spendPlatforms.find((p) => p.id === activeSpendProvider)?.name ?? "全部平台";
+  const spendSeries = useMemo(() => {
+    const slice = series.slice(-chartDays);
+    return slice.map((p) => ({
+      label: shortDate(p.date),
+      value: activeSpendProvider === "all" ? p.spendCny : (p.byProvider[activeSpendProvider] ?? 0),
+    }));
+  }, [series, chartDays, activeSpendProvider]);
   const periodSpend = spendSeries.reduce((a, b) => a + b.value, 0);
+  const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const spendMonthToDate = activeSpendProvider === "all"
+    ? overview.monthSpendAllCny
+    : series.filter((p) => p.date.startsWith(monthKey)).reduce((a, p) => a + (p.byProvider[activeSpendProvider] ?? 0), 0);
+  const periodTokens = activeSpendProvider === "all"
+    ? series.slice(-chartDays).reduce((a, p) => a + (p.tokens ?? 0), 0)
+    : series.slice(-chartDays).reduce((a, p) => a + (p.tokenByProvider?.[activeSpendProvider] ?? 0), 0);
+  const spendConnections = activeSpendProvider === "all" ? [] : connections.filter((c) => c.enabled && c.providerId === activeSpendProvider);
+  const spendConn = spendConnections.find((c) => effectiveSnapshot(c)?.tokenPlan) ?? spendConnections[0];
+  const spendSnap = spendConn ? effectiveSnapshot(spendConn) : undefined;
+  const spendTp = spendSnap?.tokenPlan;
+  const spendTpPct = spendTp ? (spendTp.remainingPct ?? (spendTp.usedPct !== undefined ? 100 - spendTp.usedPct : undefined)) : undefined;
   const todaySeries = series[series.length - 1];
   const yesterdaySeries = series[series.length - 2];
   const todayDelta = todaySeries && yesterdaySeries && yesterdaySeries.spendCny > 0
     ? ((todaySeries.apiSpendCny - yesterdaySeries.apiSpendCny) / yesterdaySeries.apiSpendCny) * 100 : null;
   const balanceDisplaySub = currency === "CNY" ? `≈ ${formatMoney(overview.totalBalanceCny / fx, "USD", { hide })}` : `≈ ${formatMoney(overview.totalBalanceCny, "CNY", { hide })}`;
   const quotaProviders = connections.filter((c) => c.enabled && allQuotas(c).length > 0 && !c.snapshot?.tokenPlan);
-  const tokenPlans = connections.filter((c) => c.enabled && c.snapshot?.tokenPlan);
+  const planCards = useMemo(() => {
+    const rank = (c: ConnectionRecord) => (c.snapshot?.tokenPlan ? 0 : allQuotas(c).length > 0 || resolvePlan(c) || c.snapshot?.balance ? 1 : 2);
+    return connections.filter((c) => c.enabled).sort((a, b) => rank(a) - rank(b));
+  }, [connections]);
   const topProviders = breakdown.filter((b) => b.balanceCny > 0).slice(0, 5);
   const topTotal = topProviders.reduce((a, b) => a + b.balanceCny, 0);
 
@@ -162,52 +193,127 @@ export default function Overview() {
 
       <section className="block enter token-plan-block">
         <SectionHead
-          title="Token Plan 额度"
-          desc="和账户余额放在一起，套餐还剩多少一眼就看到"
+          title="套餐与额度"
+          desc="所有已启用账户的 Token Plan、订阅套餐、额度窗口与账户余额都汇总在这里"
           action={<button className="link-btn" onClick={() => setTab("accounts")}>全部账户 <ChevronRight size={14} /></button>}
         />
-        {tokenPlans.length === 0 ? (
+        {planCards.length === 0 ? (
           <div className="card soft-empty">
             <div className="soft-empty-icon"><Zap size={22} /></div>
             <div>
-              <strong>还没有 Token Plan 套餐</strong>
-              <p>接入千问 Token Plan、Kimi Code 等套餐后，剩余额度、到期时间与自动续费会固定显示在余额下方。</p>
+              <strong>还没有已连接的账户</strong>
+              <p>接入千问、火山方舟、ChatGPT 等账户后，套餐余额、额度窗口与到期时间会固定显示在首页最上方。</p>
             </div>
-            <button className="btn btn-ghost btn-sm" onClick={() => openAdd({ providerId: "qwen" })}>接入 Token Plan</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => openAdd()}>添加账号</button>
           </div>
         ) : (
           <div className="overview-tp-grid">
-            {tokenPlans.map((c) => {
-              const tp = c.snapshot!.tokenPlan!;
-              const pct = tp.remainingPct ?? (tp.totalCredits && tp.remainingCredits !== undefined ? (tp.remainingCredits / tp.totalCredits) * 100 : 0);
+            {planCards.map((c) => {
+              const snap = c.snapshot;
+              const tp = snap?.tokenPlan;
+              const bal = snap?.balance;
               const p = getProvider(c.providerId);
+              const quotas = allQuotas(c).filter((q) => !q.unlimited);
+              const worst = worstQuota(c);
+              const plan = resolvePlan(c);
+              const hide = settings.hideAmounts;
+              const pct = tp ? (tp.remainingPct ?? (tp.totalCredits && tp.remainingCredits !== undefined ? (tp.remainingCredits / tp.totalCredits) * 100 : 0)) : 0;
+              if (tp) {
+                return (
+                  <button
+                    key={c.id}
+                    className="overview-tp-card"
+                    onClick={() => openDetail(c.id)}
+                  >
+                    <div className="otp-head">
+                      <ProviderMark providerId={c.providerId} size={38} rounded={12} />
+                      <div className="otp-title">
+                        <strong>{c.label}</strong>
+                        <span>{[tp.edition, tp.specName ?? tp.specCode].filter(Boolean).join(" · ") || p.name}</span>
+                      </div>
+                      <span className={`otp-pct ${pct <= 15 ? "is-low" : pct <= 35 ? "is-mid" : ""}`}>剩余 {pct.toFixed(1)}%</span>
+                    </div>
+                    <div className="otp-num">
+                      <strong>{hide ? "••••" : tp.remainingCredits !== undefined ? tp.remainingCredits.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}</strong>
+                      {tp.totalCredits ? <small>/ {tp.totalCredits.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} Credits</small> : null}
+                    </div>
+                    <Bar pct={pct} tone={pct <= 15 ? "danger" : pct <= 35 ? "orange" : "green"} height={7} />
+                    <div className="otp-balance">
+                      <span>账户余额</span>
+                      <b>{bal ? formatMoney(bal.amount, bal.currency, { hide }) : "—"}</b>
+                    </div>
+                    <div className="otp-foot">
+                      <span>{tp.remainingDays !== undefined ? `剩余 ${tp.remainingDays} 天` : tp.status ?? p.name}</span>
+                      <span>{tp.autoRenew ? "自动续费" : "不自动续费"}</span>
+                      {tp.endAt && <span>到期 {formatDate(tp.endAt)}</span>}
+                    </div>
+                  </button>
+                );
+              }
+              const remPct = worst ? Math.max(0, Math.min(100, 100 - worst.usedPct)) : undefined;
+              const remAmount = worst ? (worst.remaining ?? (worst.limit !== undefined && worst.used !== undefined ? worst.limit - worst.used : undefined)) : undefined;
+              const priceText = plan?.price !== undefined ? `${formatMoney(plan.price, plan.currency ?? "CNY", { hide })}${plan.cycle === "yearly" ? "/年" : "/月"}` : undefined;
+              const planTitle = plan?.name ?? (worst ? `${p.name} · 额度` : bal ? `${p.name} · 按量计费` : `${p.name} · Token Plan`);
+              const empty = !snap && !plan && !worst && !bal;
               return (
-                <CardSurface
-                  key={c.id}
-                  as="button"
-                  className="overview-tp-card"
-                  config={resolveCardBackground(settings, c.providerId)}
-                  onClick={() => openDetail(c.id)}
-                >
+                <button key={c.id} className={`overview-tp-card ${empty ? "otp-card-none" : ""}`} onClick={() => openDetail(c.id)}>
                   <div className="otp-head">
                     <ProviderMark providerId={c.providerId} size={38} rounded={12} />
                     <div className="otp-title">
                       <strong>{c.label}</strong>
-                      <span>{[tp.edition, tp.specName ?? tp.specCode].filter(Boolean).join(" · ") || p.name}</span>
+                      <span>{planTitle}</span>
                     </div>
-                    <span className={`otp-pct ${pct <= 15 ? "is-low" : pct <= 35 ? "is-mid" : ""}`}>剩余 {pct.toFixed(1)}%</span>
+                    {remPct !== undefined ? (
+                      <span className={`otp-pct ${remPct <= 15 ? "is-low" : remPct <= 35 ? "is-mid" : ""}`}>剩余 {remPct.toFixed(remPct < 10 ? 1 : 0)}%</span>
+                    ) : plan ? (
+                      <span className="otp-plan-tag">订阅套餐</span>
+                    ) : bal ? (
+                      <span className="otp-none-tag">按量计费</span>
+                    ) : (
+                      <span className="otp-none-tag">未读取</span>
+                    )}
                   </div>
-                  <div className="otp-num">
-                    <strong>{settings.hideAmounts ? "••••" : tp.remainingCredits !== undefined ? tp.remainingCredits.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}</strong>
-                    {tp.totalCredits ? <small>/ {tp.totalCredits.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} Credits</small> : null}
+                  {worst && remPct !== undefined ? (
+                    <>
+                      <div className="otp-num">
+                        {worst.kind !== "percent" && remAmount !== undefined ? (
+                          <><strong>{hide ? "••••" : formatNumber(remAmount)}</strong><small>剩余 {worst.unit ?? "Credits"} · {worst.label}</small></>
+                        ) : (
+                          <><strong>{remPct.toFixed(1)}%</strong><small>{worst.label}剩余</small></>
+                        )}
+                      </div>
+                      <Bar pct={remPct} tone={remPct <= 15 ? "danger" : remPct <= 35 ? "orange" : "green"} height={7} />
+                      {quotas.length > 0 && (
+                        <div className="otp-quota-list">
+                          {quotas.slice(0, 3).map((q) => (
+                            <span key={q.id} className="otp-quota-chip">{q.label} · {q.unlimited ? "不限" : `已用 ${formatPct(q.usedPct)}`}</span>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : plan && priceText ? (
+                    <div className="otp-num">
+                      <strong>{hide ? "••••" : priceText}</strong>
+                      {plan.cycle === "yearly" && <small>约 {formatMoney(plan.price! / 12, plan.currency ?? "CNY", { hide })}/月</small>}
+                    </div>
+                  ) : bal ? (
+                    <div className="otp-num">
+                      <strong>{formatMoney(bal.amount, bal.currency, { hide })}</strong>
+                      <small>账户余额</small>
+                    </div>
+                  ) : null}
+                  <div className="otp-balance">
+                    <span>{!worst && !plan && bal ? "计费方式" : "账户余额"}</span>
+                    <b>{!worst && !plan && bal ? "按实际用量扣费" : bal ? formatMoney(bal.amount, bal.currency, { hide }) : "—"}</b>
                   </div>
-                  <Bar pct={pct} tone={pct <= 15 ? "danger" : pct <= 35 ? "orange" : "green"} height={7} />
                   <div className="otp-foot">
-                    <span>{tp.remainingDays !== undefined ? `剩余 ${tp.remainingDays} 天` : tp.status ?? p.name}</span>
-                    <span>{tp.autoRenew ? "自动续费" : "不自动续费"}</span>
-                    {tp.endAt && <span>到期 {formatDate(tp.endAt)}</span>}
+                    {plan && <span>{plan.name}{priceText && worst ? ` · ${priceText}` : ""}</span>}
+                    {plan?.renewAt && <span>续费 {formatDate(plan.renewAt)}</span>}
+                    {worst?.resetAt && <span>{worst.label}重置 {formatDate(worst.resetAt)}</span>}
+                    {plan?.source === "manual" && <span>手动记录</span>}
+                    {empty && <span>{c.lastError ? `同步失败：${c.lastError}` : "未购买套餐，或尚未读取到余额与额度"}</span>}
                   </div>
-                </CardSurface>
+                </button>
               );
             })}
           </div>
@@ -399,14 +505,50 @@ export default function Overview() {
         <section className="card chart-card enter">
           <SectionHead
             title="花费节奏"
-            desc={`近 ${chartDays} 天共 ${cnyFmt(periodSpend)} · 日均 ${cnyFmt(periodSpend / chartDays)}`}
-            action={<Segmented size="sm" value={String(chartDays)} onChange={(v) => setChartDays(Number(v) as 7 | 14 | 30)} options={[{ value: "7", label: "7 天" }, { value: "14", label: "14 天" }, { value: "30", label: "30 天" }]} />}
+            desc={`${activeSpendProvider === "all" ? "" : activeSpendName + " · "}近 ${chartDays} 天共 ${cnyFmt(periodSpend)} · 日均 ${cnyFmt(periodSpend / chartDays)}`}
+            action={
+              <div className="chart-head-actions">
+                <div className="select-wrap">
+                  <select value={activeSpendProvider} onChange={(e) => setSpendProvider(e.target.value)} aria-label="选择花费平台">
+                    <option value="all">全部平台</option>
+                    {spendPlatforms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </div>
+                <Segmented size="sm" value={String(chartDays)} onChange={(v) => setChartDays(Number(v) as 7 | 14 | 30)} options={[{ value: "7", label: "7 天" }, { value: "14", label: "14 天" }, { value: "30", label: "30 天" }]} />
+              </div>
+            }
           />
+          {activeSpendProvider !== "all" && (
+            <div className="spend-provider-panel">
+              <div className="spend-kv">
+                <span>账户余额</span>
+                <strong>{spendSnap?.balance ? formatMoney(spendSnap.balance.amount, spendSnap.balance.currency, { hide: settings.hideAmounts }) : "—"}</strong>
+              </div>
+              <div className="spend-kv">
+                <span>Token Plan</span>
+                {spendTp ? (
+                  <strong>{spendTpPct !== undefined ? `剩余 ${spendTpPct.toFixed(1)}%` : spendTp.edition ?? "已订阅"}{spendTp.remainingCredits !== undefined ? ` · ${settings.hideAmounts ? "••••" : formatNumber(spendTp.remainingCredits)}` : ""}</strong>
+                ) : (
+                  <strong className="is-muted">无</strong>
+                )}
+              </div>
+              <div className="spend-kv">
+                <span>近 {chartDays} 天 Tokens</span>
+                <strong>{settings.hideAmounts ? "••••" : formatNumber(periodTokens)}</strong>
+              </div>
+              {spendTp?.endAt && (
+                <div className="spend-kv">
+                  <span>Token Plan 到期</span>
+                  <strong>{formatDate(spendTp.endAt)}</strong>
+                </div>
+              )}
+            </div>
+          )}
           <TrendChart series={spendSeries} height={220} format={(n) => formatMoney(n, "CNY", { hide: settings.hideAmounts })} />
           <div className="chart-foot">
             <div><span>近 {chartDays} 天总计</span><strong>{cnyFmt(periodSpend)}</strong></div>
-            <div><span>本月至今</span><strong>{cnyFmt(overview.monthSpendAllCny)}</strong></div>
-            <div><span>预计月末</span><strong>{cnyFmt((() => { const days = new Date().getDate(); return days > 0 ? (overview.monthSpendAllCny / days) * new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() : 0; })())}</strong></div>
+            <div><span>本月至今</span><strong>{cnyFmt(spendMonthToDate)}</strong></div>
+            <div><span>预计月末</span><strong>{cnyFmt((() => { const days = new Date().getDate(); return days > 0 ? (spendMonthToDate / days) * new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() : 0; })())}</strong></div>
           </div>
         </section>
 

@@ -25,4 +25,6 @@ interface DesktopBridge {
 
 interface Window {
   tokenlensDesktop?: DesktopBridge;
+  /** Android 原生返回键回调：由 App 注册，返回 "handled" 或 "exit"。 */
+  __tokenlensHandleBack?: () => string;
 }

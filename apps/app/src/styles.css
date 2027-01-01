@@ -1931,6 +1931,61 @@ html.theme-switching body { transition: none; }
 .ss-tp-meta dt { flex: none; font-size: 10px; color: var(--muted); white-space: nowrap; }
 .ss-tp-meta dd { margin: 0; min-width: 0; font-size: 10.5px; font-weight: 600; line-height: 1.4; color: var(--ink); text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
+/* ============================================================
+   v0.3.2 — 应用整体背景 / 侧栏拖拽 / 花费平台 / 余额与 Token Plan 并显
+   ============================================================ */
+html, body, #root { background-color: var(--paper); }
+.app-shell { position: relative; z-index: 1; }
+.app-backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.5; }
+.app-backdrop.cb-image { opacity: 0.85; }
+.app-backdrop > .cb-bg { position: absolute; inset: -8%; display: block; }
+.app-backdrop > .cb-grain { position: absolute; inset: 0; pointer-events: none; opacity: calc(var(--cb-grain, 0.55) * 0.6); mix-blend-mode: soft-light; }
+.app-backdrop::after { content: ""; position: absolute; inset: 0; background: var(--paper); opacity: 0.4; }
+.app-backdrop.cb-float-a, .app-backdrop.cb-float-b { animation: none; }
+@media (prefers-reduced-motion: reduce) { .app-backdrop .cb-bg, .app-backdrop .cb-bg i { animation: none !important; } }
+
+/* 侧栏：去掉横向滚动条，右侧边界可拖动调宽 */
+.sidebar { overflow-x: hidden; background: transparent; }
+.sidebar > * { min-width: 0; max-width: 100%; }
+.sidebar-resizer { display: none; }
+@media (min-width: 1024px) {
+  .sidebar { scrollbar-width: thin; }
+  .sidebar-resizer { display: block; flex: 0 0 8px; width: 8px; margin: 0 -4px; position: sticky; top: 0; height: 100vh; height: 100dvh; z-index: 30; cursor: col-resize; touch-action: none; }
+  .sidebar-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; transform: translateX(-50%); background: transparent; transition: background 0.16s ease; }
+  .sidebar-resizer:hover::after, body.is-resizing-sidebar .sidebar-resizer::after { background: var(--green); }
+}
+body.is-resizing-sidebar { cursor: col-resize; user-select: none; }
+.ss-tp-item.is-none { border-style: dashed; background: transparent; }
+.ss-tp-pct.tone-muted { background: var(--surface-2); color: var(--muted); }
+.ss-tp-main:disabled { cursor: default; }
+
+/* 账户卡：余额与 Token Plan 并显 / 未购买显示无 */
+.acc-tp-balance { display: flex; flex-direction: column; gap: 3px; margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--border); }
+.acc-tp-balance .acc-balance { width: 100%; align-items: flex-start; }
+.acc-plan-none { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--border-strong); border-radius: 12px; font-size: 11.5px; color: var(--muted); }
+.acc-plan-summary { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); }
+.acc-plan-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 11.5px; color: var(--muted); }
+.acc-plan-row span { flex: none; white-space: nowrap; }
+.acc-plan-row b { font-weight: 650; color: var(--ink); text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.acc-plan-none b { color: var(--ink); font-weight: 700; }
+.acc-plan-none > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* 花费节奏：平台选择与平台用量 */
+.chart-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.chart-head-actions .select-wrap select { height: 32px; font-size: 12px; padding: 0 28px 0 10px; border-radius: 10px; }
+.spend-provider-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.spend-kv { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); min-width: 0; }
+.spend-kv span { font-size: 10.5px; color: var(--muted); }
+.spend-kv strong { font-size: 13.5px; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.spend-kv strong.is-muted { color: var(--muted); font-weight: 600; }
+.otp-balance { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); padding-top: 2px; }
+.otp-balance b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.otp-none-tag { flex: none; font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.otp-card-none { border-style: dashed; }
+.otp-plan-tag { flex: none; font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 999px; background: var(--ink); color: var(--paper, #f4f1ea); white-space: nowrap; }
+.otp-quota-list { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.otp-quota-chip { font-size: 11px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 /* 平台状态：标题按钮 / 管理面板 / 点击下拉详情 */
 .status-strip { position: relative; }
 .ss-title { padding: 4px 7px 4px 2px; border: none; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; border-radius: 9px; transition: background 0.15s ease; }
@@ -2080,3 +2135,6 @@ html.theme-switching body { transition: none; }
   .acc-peak { padding: 9px 10px; }
   .acc-peak-axis span:nth-child(3), .acc-peak-axis span:nth-child(4) { display: none; }
 }
+
+/* v0.3.2 background editor hint */
+.bg-preview-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }

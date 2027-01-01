@@ -40,7 +40,7 @@ export function statusLevelLabel(level: ServiceStatusLevel): string {
     case "degraded": return "部分降级";
     case "outage": return "服务中断";
     case "maintenance": return "维护中";
-    default: return "未知";
+    default: return "获取失败";
   }
 }
 
@@ -222,10 +222,10 @@ export async function refreshServiceStatuses(opts: { fetchImpl?: typeof fetch; n
             if (!proxyBase) throw directErr;
             res = await fetchImpl(proxyBase + encodeURIComponent(source.url), { headers: { Accept: "application/json" }, signal: ctrl.signal });
           }
-          if (!res.ok) return { ...base, level: "unknown", description: `状态接口返回 HTTP ${res.status}` };
+          if (!res.ok) return { ...base, level: "unknown", description: `获取失败（HTTP ${res.status}）` };
           const text = await res.text();
           let json: any;
-          try { json = JSON.parse(text); } catch { return { ...base, level: "unknown", description: "状态接口返回非 JSON" }; }
+          try { json = JSON.parse(text); } catch { return { ...base, level: "unknown", description: "获取失败（返回内容无法解析）" }; }
           return parseStatusResponse(source, json, now);
         } finally { clearTimeout(timer); }
       } catch (err) {
@@ -235,7 +235,7 @@ export async function refreshServiceStatuses(opts: { fetchImpl?: typeof fetch; n
     }
     const raw = lastErr instanceof Error ? lastErr.message : String(lastErr ?? "");
     const incident = /abort|timeout/i.test(raw) ? "请求超时" : /failed to fetch|networkerror|load failed|network request failed/i.test(raw) ? "网络或跨域限制导致请求失败" : raw || undefined;
-    return { ...base, level: "unknown", description: "暂时无法获取状态", incident };
+    return { ...base, level: "unknown", description: "获取失败", incident };
   }));
   return { fetchedAt: now.toISOString(), services };
 }

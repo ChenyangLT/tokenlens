@@ -104,6 +104,18 @@ export function CardBackgroundPreview({ config }: { config: CardBackgroundConfig
   );
 }
 
+/** 软件整体背景：全局背景配置铺满整个应用窗口，色调做柔化处理。 */
+export function AppBackdrop({ settings }: { settings?: Settings }) {
+  const cfg = settings?.cardBackground;
+  if (!cfg || cfg.kind === "default") return null;
+  return (
+    <div className={`app-backdrop cb-${cfg.kind}`} style={backgroundVars(cfg) as React.CSSProperties} aria-hidden="true">
+      <span className="cb-bg"><i /><i /><i /></span>
+      {cfg.kind === "sand" && <span className="cb-grain" />}
+    </div>
+  );
+}
+
 export const CARD_BG_KINDS: { value: CardBackgroundConfig["kind"]; label: string; hint: string }[] = [
   { value: "default", label: "默认", hint: "跟随应用主题的纸张色" },
   { value: "solid", label: "纯色", hint: "单一颜色背景" },

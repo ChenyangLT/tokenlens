@@ -261,7 +261,7 @@ export default function SettingsPage() {
             <div className="setting-row">
               <div className="sr-label"><div className="sr-icon"><Info size={18} /></div><div><strong>当前版本</strong><span>{data?.update?.error ? `上次检查失败：${data.update.error}` : data?.update?.checkedAt ? `上次检查 ${relativeTime(data.update.checkedAt, new Date())}${data.update.latestVersion ? ` · 最新 v${data.update.latestVersion}` : ""}` : "尚未检查"}</span></div></div>
               <div className="set-inline">
-                <span className="set-pill">v{isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.0" : "0.3.0-pwa"}</span>
+                <span className="set-pill">v{isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.2" : "0.3.2-pwa"}</span>
                 {data?.update?.hasUpdate && <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>前往下载 <ExternalLink size={12} /></button>}
               </div>
             </div>
@@ -286,8 +286,8 @@ export default function SettingsPage() {
 
         <div className="settings-col">
           <section className="card settings-card enter" id="set-card-bg">
-            <SectionHead title="卡片背景" desc="自定义账户卡片与浮窗的背景：纯色、渐变、动态渐变、流沙渐变或图片" />
-            <BackgroundEditor settings={s} providersInUse={providersInUse} plugins={data?.plugins ?? []} onChange={(p) => patch(p)} />
+            <SectionHead title="软件背景" desc="自定义整个软件与浮窗的背景：纯色、渐变、动态渐变、流沙渐变或图片" />
+            <BackgroundEditor settings={s} plugins={data?.plugins ?? []} onChange={(p) => patch(p)} />
           </section>
 
           {isDesktop() ? (
@@ -466,7 +466,7 @@ export default function SettingsPage() {
               <div className="about-logo"><span className="live-dot" /></div>
               <div>
                 <strong>余量 TokenLens</strong>
-            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.0" : "0.3.0-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
+            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.2" : "0.3.2-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
               </div>
               <Tag tone="green">桌面 + 手机</Tag>
             </div>
@@ -506,35 +506,25 @@ const CARD_BG_PRESETS: { id: string; name: string; config: CardBackgroundConfig 
   { id: "lime", name: "荧光绿", config: { kind: "solid", from: "#C7F24E", text: "dark" } },
 ];
 
-function BackgroundEditor({ settings, providersInUse, plugins, onChange }: {
+function BackgroundEditor({ settings, plugins, onChange }: {
   settings: Settings;
-  providersInUse: string[];
   plugins: PluginSummary[];
   onChange: (patch: Partial<Settings>) => void;
 }) {
-  const [scope, setScope] = useState("__default");
-  const providerId = scope === "__default" ? undefined : scope;
-  const cfg = resolveCardBackground(settings, providerId);
+  const cfg = resolveCardBackground(settings);
   const [urlText, setUrlText] = useState(cfg.imageUrl ?? "");
-  useEffect(() => { setUrlText(cfg.imageUrl ?? ""); }, [scope, cfg.imageUrl]);
+  useEffect(() => { setUrlText(cfg.imageUrl ?? ""); }, [cfg.imageUrl]);
   const change = (next: Partial<CardBackgroundConfig>) => {
     const merged: CardBackgroundConfig = { ...cfg, ...next };
-    if (scope === "__default") onChange({ cardBackground: merged });
-    else onChange({ cardBackgrounds: { ...(settings.cardBackgrounds ?? {}), [scope]: merged } });
+    onChange({ cardBackground: merged });
   };
   const reset = () => {
-    if (scope === "__default") onChange({ cardBackground: { kind: "default" } });
-    else {
-      const copy = { ...(settings.cardBackgrounds ?? {}) };
-      delete copy[scope];
-      onChange({ cardBackgrounds: copy });
-    }
+    onChange({ cardBackground: { kind: "default" } });
   };
   const pluginPresets = plugins.filter((p) => p.enabled && !p.error).flatMap((p) => p.cardBackgrounds.map((b) => ({ ...b, pluginName: p.name })));
   const applyPreset = (preset: CardBackgroundConfig) => {
     const next: CardBackgroundConfig = { ...preset, colors: preset.colors ? [...preset.colors] : undefined };
-    if (scope === "__default") onChange({ cardBackground: next });
-    else onChange({ cardBackgrounds: { ...(settings.cardBackgrounds ?? {}), [scope]: next } });
+    onChange({ cardBackground: next });
   };
   const isDefault = cfg.kind === "default";
   const setColor = (index: number, value: string) => {
@@ -548,15 +538,7 @@ function BackgroundEditor({ settings, providersInUse, plugins, onChange }: {
       <div className="bg-preview-row">
         <CardBackgroundPreview config={cfg} />
         <div className="bg-preview-side">
-          <Field label="应用范围">
-            <div className="select-wrap">
-              <select value={scope} onChange={(e) => setScope(e.target.value)}>
-                <option value="__default">全局默认</option>
-                {providersInUse.map((id) => <option key={id} value={id}>仅 {getProvider(id)?.name ?? id}</option>)}
-              </select>
-              <ChevronRight size={14} style={{ transform: "rotate(90deg)" }} />
-            </div>
-          </Field>
+          <p className="bg-preview-hint">背景铺满整个软件底层，颜色会自动柔化变淡；各账户卡片保持干净的纸张底色，不再单独涂色，保证文字清晰。</p>
           <div className="bg-kind-pills">
             {CARD_BG_KINDS.map((k) => (
               <button key={k.value} type="button" className={`bg-kind-pill ${cfg.kind === k.value ? "is-active" : ""}`} onClick={() => change({ kind: k.value })}>{k.label}</button>
@@ -627,18 +609,14 @@ function BackgroundEditor({ settings, providersInUse, plugins, onChange }: {
           {cfg.kind === "image" && (
             <>
               <Field label="图片地址"><input className="input" placeholder="https://… 或本机图片 URL" value={urlText} onChange={(e) => setUrlText(e.target.value)} onBlur={() => change({ imageUrl: urlText.trim() || undefined })} /></Field>
-              <label className="bg-range-line"><span>图片遮罩 <em>{Math.round((cfg.opacity ?? 0.8) * 100)}%</em></span><input type="range" min={0} max={1} step={0.05} value={cfg.opacity ?? 0.8} onChange={(e) => change({ opacity: Number(e.target.value) })} className="range" /></label>
+              <label className="bg-range-line"><span>图片透明度 <em>{Math.round((cfg.opacity ?? 0.8) * 100)}%</em></span><input type="range" min={0} max={1} step={0.05} value={cfg.opacity ?? 0.8} onChange={(e) => change({ opacity: Number(e.target.value) })} className="range" /></label>
             </>
           )}
-          <div className="bg-text-line">
-            <span>文字颜色</span>
-            <Segmented value={cfg.text ?? "auto"} onChange={(v) => change({ text: v as CardBackgroundConfig["text"] })} options={[{ value: "auto", label: "自动" }, { value: "dark", label: "深色" }, { value: "light", label: "浅色" }]} />
-          </div>
         </div>
       )}
       <div className="bg-editor-foot">
-        <span>{(settings.cardBackgrounds && Object.keys(settings.cardBackgrounds).length > 0) ? `已为 ${Object.keys(settings.cardBackgrounds).length} 个服务商单独设置` : "当前卡片跟随全局默认背景"}</span>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={isDefault && !providerId} onClick={reset}><RotateCcw size={13} /> 恢复默认</button>
+        <span>{isDefault ? "当前使用默认纸张背景" : "已应用到整个软件背景，卡片不单独着色"}</span>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={isDefault} onClick={reset}><RotateCcw size={13} /> 恢复默认</button>
       </div>
     </div>
   );

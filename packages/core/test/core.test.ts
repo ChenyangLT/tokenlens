@@ -57,7 +57,7 @@ describe("demo data + analytics", () => {
     expect(demo.settings.lowBalanceCny).toBe(50);
     const overview = computeOverview(demo.connections, demo.settings);
     expect(overview.activeCount).toBe(10);
-    expect(overview.totalBalanceCny).toBeCloseTo(194.85, 2);
+    expect(overview.totalBalanceCny).toBeCloseTo(207.19, 2);
     expect(overview.subscriptionMonthlyCny).toBeCloseTo(387, 1);
     expect(overview.budgetPct).toBeCloseTo(74.1, 0);
   });
@@ -136,6 +136,9 @@ describe("qwen cookie adapter", () => {
       if (u.includes("info.json")) {
         return new Response(JSON.stringify({ successResponse: true, data: { secToken: "sec-123" } }), { status: 200 });
       }
+      if (u.includes("GetBillingAccountAvailableAmount")) {
+        return new Response(JSON.stringify({ successResponse: true, code: "200", data: { AvailableAmount: "12.34", Currency: "CNY" } }), { status: 200 });
+      }
       const body = decodeURIComponent(String(init?.body ?? "").replace(/\+/g, " "));
       if (body.includes("tokenplan/personal/api/v2/usage")) {
         return ok({
@@ -174,7 +177,7 @@ describe("qwen cookie adapter", () => {
       id: "q1", providerId: "qwen", authMode: "cookie", label: "千问", secret: "login_ticket=abc; cookie2=def", meta: {},
       enabled: true, addedAt: NOW.getTime(), createdAt: NOW.getTime(), updatedAt: NOW.getTime(),
     } as any, { fetchImpl: fetchImpl as any, now: NOW });
-    expect(calls.length).toBe(7);
+    expect(calls.length).toBe(8);
     expect(decodeURIComponent(calls[1].url)).toContain("tokenplan/personal/api/v2/usage");
     expect(String(calls[1].init.body)).toContain("sec_token=sec-123");
     expect(String(calls[1].init.body)).toContain("region=cn-beijing");
@@ -192,6 +195,12 @@ describe("qwen cookie adapter", () => {
     expect(tp.instanceCode).toBe("inst-1");
     expect(tp.remainingDays).toBe(29);
     expect(tp.autoRenew).toBe(true);
+    expect(snap.balance?.amount).toBe(12.34);
+    expect(snap.balance?.currency).toBe("CNY");
+    const balanceCall = calls.find((c) => c.url.includes("action=GetBillingAccountAvailableAmount"))!;
+    expect(balanceCall).toBeTruthy();
+    expect(String(balanceCall.init.body)).toContain("product=BssOpenAPI-V3");
+    expect(String(balanceCall.init.body)).toContain("sec_token=sec-123");
     expect(tp.region).toBe("cn-beijing");
     expect(tp.edition).toBe("个人版");
     expect(tp.totalCredits).toBe(1000);
@@ -212,9 +221,94 @@ describe("qwen cookie adapter", () => {
     ]);
     expect(tp.usageUnit).toBe("tokens");
   });
+
+  it("still reads account balance when no Token Plan is subscribed", async () => {
+    const fetchImpl = async (url: any, init: any) => {
+      const u = String(url);
+      if (u.includes("info.json")) {
+        return new Response(JSON.stringify({ successResponse: true, data: { secToken: "sec-123" } }), { status: 200 });
+      }
+      if (u.includes("GetBillingAccountAvailableAmount")) {
+        return new Response(JSON.stringify({ successResponse: true, code: "200", data: { AvailableAmount: 0, Currency: "CNY" } }), { status: 200 });
+      }
+      const body = decodeURIComponent(String(init?.body ?? "").replace(/\+/g, " "));
+      if (body.includes("tokenplan/personal/api/v2/usage")) {
+        return new Response(JSON.stringify({ successResponse: false, code: "400", message: "not subscribed" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ successResponse: true, code: "200", data: { DataV2: { data: { data: {} } } } }), { status: 200 });
+    };
+    const snap = await refreshConnection({
+      id: "q2", providerId: "qwen", authMode: "cookie", label: "千问", secret: "login_ticket=abc", meta: {},
+      enabled: true, addedAt: NOW.getTime(), createdAt: NOW.getTime(), updatedAt: NOW.getTime(),
+    } as any, { fetchImpl: fetchImpl as any, now: NOW });
+    expect(snap.balance).toEqual({ amount: 0, currency: "CNY" });
+    expect(snap.tokenPlan).toBeUndefined();
+    expect(snap.plan).toBeUndefined();
+    expect(snap.quotas).toEqual([]);
+    expect(snap.notes?.some((n) => n.includes("未查询到千问 Token Plan"))).toBe(true);
+  });
 });
 
 describe("local backend", () => {
+
+describe("volcengine ark adapter", () => {
+  const rec = (meta: Record<string, string>) => ({
+    id: "v1", providerId: "volcengine", authMode: "apikey", label: "火山方舟", secret: "secret-key", meta,
+    enabled: true, addedAt: NOW.getTime(), createdAt: NOW.getTime(), updatedAt: NOW.getTime(),
+  } as any);
+
+  it("reads Coding Plan quota windows with a signed request", async () => {
+    let seen: { url: string; init: any } | null = null;
+    const fetchImpl = async (url: any, init: any) => {
+      seen = { url: String(url), init };
+      return new Response(JSON.stringify({ ResponseMetadata: { RequestId: "r1" }, Result: { QuotaUsage: [
+        { Level: "5h", Percent: 25, ResetTimestamp: 1893456000 },
+        { Level: "monthly", Percent: 60, ResetTimestamp: 1893542400 },
+      ] } }), { status: 200 });
+    };
+    const snap = await refreshConnection(rec({ accessKeyId: "AKTEST" }), { fetchImpl: fetchImpl as any, now: NOW });
+    expect(seen!.url).toContain("Action=GetCodingPlanUsage");
+    expect(seen!.url).toContain("Version=2024-01-01");
+    expect(seen!.init.method).toBe("POST");
+    expect(seen!.init.headers.Authorization).toMatch(/^HMAC-SHA256 Credential=AKTEST\/\d{8}\/cn-beijing\/ark\/request, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=[0-9a-f]{64}$/);
+    expect(seen!.init.headers["X-Content-Sha256"]).toHaveLength(64);
+    expect(snap.plan?.name).toBe("火山方舟 Coding Plan");
+    expect(snap.plan?.source).toBe("api");
+    expect(snap.quotas).toHaveLength(2);
+    expect(snap.quotas![0]).toMatchObject({ label: "5 小时额度", kind: "percent", usedPct: 25 });
+    expect(snap.quotas![0].resetAt).toBe(new Date(1893456000 * 1000).toISOString());
+    expect(snap.quotas![1]).toMatchObject({ label: "每月额度", usedPct: 60 });
+  });
+
+  it("falls back to Agent Plan windows when Coding Plan is not available", async () => {
+    const actions: string[] = [];
+    const fetchImpl = async (url: any) => {
+      const action = new URL(String(url)).searchParams.get("Action") ?? "";
+      actions.push(action);
+      if (action === "GetCodingPlanUsage") {
+        return new Response(JSON.stringify({ ResponseMetadata: { Error: { Code: "InvalidActionOrVersion", Message: "not subscribed" } } }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ Result: {
+        AFPFiveHour: { Quota: 1000, Used: 250, ResetTime: 1893456000 },
+        AFPWeekly: { Quota: 10000, Used: 4000, ResetTime: 1893542400 },
+        AFPMonthly: { Quota: 50000, Used: 10000, ResetTime: 1896134400 },
+      } }), { status: 200 });
+    };
+    const snap = await refreshConnection(rec({ accessKeyId: "AKTEST", planType: "auto" }), { fetchImpl: fetchImpl as any, now: NOW });
+    expect(actions).toEqual(["GetCodingPlanUsage", "GetAgentPlanAFPUsage"]);
+    expect(snap.plan?.name).toBe("火山方舟 Agent Plan");
+    expect(snap.quotas).toHaveLength(3);
+    expect(snap.quotas![0]).toMatchObject({ label: "5 小时额度", kind: "credits", usedPct: 25, used: 250, limit: 1000, unit: "Credits" });
+    expect(snap.quotas![1].usedPct).toBe(40);
+    expect(snap.quotas![2].usedPct).toBe(20);
+  });
+
+  it("requires AccessKey ID when no AK/SK pair is embedded", async () => {
+    await expect(refreshConnection(rec({}), { fetchImpl: (async () => { throw new Error("should not fetch"); }) as any, now: NOW }))
+      .rejects.toMatchObject({ code: "config" });
+  });
+});
+
   it("hides secrets in views but can export them explicitly", async () => {
     const storage = memoryStorage();
     const backend = createLocalBackend({ storage, now: () => NOW });

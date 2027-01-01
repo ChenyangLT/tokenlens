@@ -57,6 +57,16 @@ const ENV_COMBOS: Array<{
     },
   },
   {
+    providerId: "volcengine",
+    label: "火山方舟 AccessKey（Coding / Agent Plan）",
+    pick: (env) => {
+      const id = str(env.VOLC_ARK_ACCESS_KEY_ID) || str(env.VOLC_ACCESS_KEY_ID) || str(env.ARK_ACCESS_KEY_ID);
+      const secret = str(env.VOLC_ARK_ACCESS_KEY_SECRET) || str(env.VOLC_ACCESS_KEY_SECRET) || str(env.ARK_ACCESS_KEY_SECRET);
+      if (!id || !secret) return null;
+      return { secret, meta: { accessKeyId: id }, source: "VOLC_ARK_ACCESS_KEY_ID + SECRET" };
+    },
+  },
+  {
     providerId: "qwen",
     label: "阿里云 AccessKey（千问 Token Plan）",
     pick: (env) => {

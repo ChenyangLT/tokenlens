@@ -1,6 +1,6 @@
 import {
   app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, safeStorage, Notification,
-  globalShortcut, screen, session, dialog,
+  globalShortcut, screen, session, dialog, net,
 } from "electron";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, copyFileSync, readdirSync, statSync, cpSync, rmSync } from "node:fs";
 import { join, delimiter } from "node:path";
@@ -1029,7 +1029,17 @@ async function initBackend(): Promise<void> {
   })();
   const file = join(dataDir, "vault.json");
   loadDisabledPlugins();
-  backend = createLocalBackend({ storage: makeFileStorage(file), key: "tokenlens.vault", execCli, plugins: loadedPlugins, version: app.getVersion() });
+  const electronFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+    try {
+      return await net.fetch(url, init as any) as unknown as Response;
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") throw err;
+      // Chromium 网络栈受 CORS/协议限制失败时退回 Node 原生 fetch（如千问 BSS 余额接口）
+      return fetch(input as any, init as any);
+    }
+  };
+  backend = createLocalBackend({ storage: makeFileStorage(file), key: "tokenlens.vault", execCli, plugins: loadedPlugins, version: app.getVersion(), fetchImpl: electronFetch });
   backend.kind = "desktop";
   backend.discover = async () => discoverAll(await backend.load());
   backend.importDiscovered = importDiscovered;

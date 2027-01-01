@@ -1,12 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { allQuotas, effectiveAlerts, effectiveSnapshot, formatDate, formatMoney, formatNumber, getProvider, isManualProvider, peakStatusFor, relativeTime, resolvePlan, toCny, worstQuota, type ConnectionView } from "@tokenlens/core";
+import { allQuotas, effectiveAlerts, effectiveSnapshot, formatDate, formatMoney, formatNumber, formatPct, getProvider, isManualProvider, peakStatusFor, relativeTime, resolvePlan, supportsTokenPlan, toCny, worstQuota, type ConnectionView } from "@tokenlens/core";
 import {
   AlertCircle, BellOff, ChevronRight, CirclePause, CirclePlay, Clock, Edit3, Eye, EyeOff, Flame, MoreHorizontal, Plus, RefreshCw, Search, Sparkles, Trash2, Wallet, Zap, X,
 } from "lucide-react";
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { ActionMenu, BalanceText, Bar, Dot, EmptyState, PageHead, ProviderMark, QuotaMini, Segmented, Spinner, Tag, useNow } from "../components/ui";
-import { CardSurface, resolveCardBackground } from "../components/CardBackground";
 
 function countdown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "即将切换";
@@ -163,7 +162,7 @@ export default function Accounts() {
             const tp = snap?.tokenPlan;
             const tpPct = tp?.remainingPct ?? (tp?.usedPct !== undefined ? 100 - tp.usedPct : undefined);
             return (
-              <CardSurface key={c.id} as="article" config={resolveCardBackground(settings, c.providerId)} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""} ${tp ? "has-tokenplan" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
+              <article key={c.id} className={`account-card ${!c.enabled ? "is-paused" : ""} ${c.lastError ? "has-error" : ""} ${tp ? "has-tokenplan" : ""}`} style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}>
                 <div className="acc-head">
                   <ProviderMark providerId={c.providerId} size={44} rounded={14} muted={!c.enabled} />
                   <div className="acc-title">
@@ -226,6 +225,14 @@ export default function Accounts() {
                         )}
                         <span className="acc-tp-wide"><em>实例 / 区域</em><b>{tp.instanceCode ?? "—"}{tp.region ? ` · ${tp.region}` : ""}</b></span>
                       </div>
+                      {snap.balance && (
+                        <div className="acc-tp-balance">
+                          <div className="acc-balance">
+                            <span className="acc-caption">账户余额{low ? " · 偏低" : ""}</span>
+                            <strong className={low ? "text-orange" : ""}><BalanceText snapshot={snap} /></strong>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : snap?.balance ? (
                     <div className="acc-balance">
@@ -285,12 +292,42 @@ export default function Accounts() {
                     </div>
                   )}
 
-                  {quotas.length > 0 && snap?.balance && (
+                  {!tp && quotas.length > 0 && snap?.balance && (
                     <div className="acc-quotas">
                       <QuotaMini quotas={quotas} max={2} />
                     </div>
                   )}
                 </button>
+
+                {!tp && (plan || quotas.length > 0) && (
+                  <div className="acc-plan-summary">
+                    {!snap?.balance && (
+                      <div className="acc-plan-row"><span>账户余额</span><b>—</b></div>
+                    )}
+                    {quotas.filter((q) => !q.unlimited).slice(0, 3).map((q) => {
+                      const rem = q.remaining ?? (q.limit !== undefined && q.used !== undefined ? q.limit - q.used : undefined);
+                      return (
+                        <div key={q.id} className="acc-plan-row">
+                          <span>{q.label}</span>
+                          <b>已用 {formatPct(q.usedPct)}{q.kind !== "percent" && rem !== undefined ? ` · 剩 ${settings.hideAmounts ? "••••" : formatNumber(rem)} ${q.unit ?? ""}` : ""}</b>
+                        </div>
+                      );
+                    })}
+                    {plan?.price !== undefined && (
+                      <div className="acc-plan-row">
+                        <span>{plan.source === "manual" ? "手动套餐" : "套餐费用"}</span>
+                        <b>{formatMoney(plan.price, plan.currency ?? "CNY", { hide: settings.hideAmounts })}{plan.cycle === "yearly" ? "/年" : "/月"}{plan.renewAt ? ` · ${formatDate(plan.renewAt)} 续费` : ""}</b>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {supportsTokenPlan(c.providerId) && !tp && (
+                  <div className="acc-plan-none">
+                    <span>Token Plan</span>
+                    <b>无</b>
+                  </div>
+                )}
 
                 {c.lastError && (
                   <div className="acc-error" role="alert"><AlertCircle size={14} /><span>{c.lastError}</span></div>
@@ -309,7 +346,7 @@ export default function Accounts() {
                     <button className="btn btn-ghost btn-sm" onClick={() => openDetail(c.id)}>详情 <ChevronRight size={14} /></button>
                   </div>
                 </div>
-              </CardSurface>
+              </article>
             );
           })}
         </div>

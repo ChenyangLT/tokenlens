@@ -1,7 +1,7 @@
 {
   "name": "tokenlens",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "余量 TokenLens — 一站管理 AI 余额、Token 套餐与订阅的手机应用和桌面小组件",
   "license": "MIT",
   "repository": {

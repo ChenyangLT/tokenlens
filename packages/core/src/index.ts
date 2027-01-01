@@ -12,6 +12,7 @@ export type { LocalBackendOptions, StorageLike } from "./localBackend";
 export * from "./schedule";
 export * from "./radar";
 export * from "./aliyun";
+export * from "./volcengine";
 export * from "./discovery";
 export * from "./statuses";
 export * from "./updates";

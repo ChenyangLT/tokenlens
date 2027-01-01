@@ -30,6 +30,7 @@ function methodLabel(p: ProviderDefinition, m: AuthMethod): string {
   if (m === "local") return p.id === "qwen" ? "本机 CLI 自动读取" : "本机凭证 / Token";
   if (p.id === "qwen") return "阿里云 AK 自动读取";
   if (p.id === "aliyun") return "AccessKey 自动读取";
+  if (p.id === "volcengine") return "AccessKey 自动读取";
   return "API Key";
 }
 
