@@ -201,37 +201,69 @@ export function Sheet({ open, onClose, title, subtitle, children, footer, wide =
   open: boolean; onClose: () => void; title?: React.ReactNode; subtitle?: string; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [dragY, setDragY] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ id: number; startY: number; lastY: number } | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeRef.current(); };
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    document.body.classList.add("sheet-open");
+    document.documentElement.style.setProperty("--sheet-p", "1");
+    setDragY(0);
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
+      document.body.classList.remove("sheet-open");
+      document.documentElement.style.setProperty("--sheet-p", "0");
     };
-  }, [open, onClose]);
+  }, [open]);
+  const onDragStart = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    drag.current = { id: e.pointerId, startY: e.clientY, lastY: e.clientY };
+    setDragging(true);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+  const onDragMove = (e: React.PointerEvent) => {
+    if (!drag.current || drag.current.id !== e.pointerId) return;
+    const dy = Math.max(0, e.clientY - drag.current.startY);
+    drag.current.lastY = e.clientY;
+    setDragY(dy);
+    document.documentElement.style.setProperty("--sheet-p", String(Math.max(0.05, 1 - dy / 300)));
+  };
+  const endDrag = (e: React.PointerEvent) => {
+    if (!drag.current || drag.current.id !== e.pointerId) return;
+    const dy = Math.max(0, drag.current.lastY - drag.current.startY);
+    drag.current = null;
+    setDragging(false);
+    if (dy > 96) closeRef.current();
+    setDragY(0);
+    document.documentElement.style.setProperty("--sheet-p", open ? "1" : "0");
+  };
   if (!open) return null;
-  return (
-    <div className="sheet-layer" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "对话框"}>
+  return createPortal((
+    <div className={`sheet-layer ${dragging ? "is-dragging" : ""}`} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "对话框"}>
       <div className="sheet-backdrop" onClick={onClose} />
-      <div className={`sheet ${wide ? "sheet-wide" : ""} ${className}`} ref={ref}>
-        <div className="sheet-grab" aria-hidden="true" />
+      <div className={`sheet ${wide ? "sheet-wide" : ""} ${className}`} ref={ref} style={dragY ? { transform: `translateY(${dragY}px)`, transition: dragging ? "none" : undefined } : undefined}>
+        <div className="sheet-grab" aria-hidden="true" onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={endDrag} onPointerCancel={endDrag}><span /></div>
         {(title || subtitle) && (
-          <div className="sheet-head">
+          <div className="sheet-head" onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={endDrag} onPointerCancel={endDrag}>
             <div>
               {title && <h2>{title}</h2>}
               {subtitle && <p>{subtitle}</p>}
             </div>
-            <button className="icon-btn sheet-close" onClick={onClose} aria-label="关闭"><X size={18} /></button>
+            <button className="icon-btn sheet-close" onClick={onClose} aria-label="关闭" onPointerDown={(e) => e.stopPropagation()}><X size={18} /></button>
           </div>
         )}
         <div className="sheet-body">{children}</div>
         {footer && <div className="sheet-foot">{footer}</div>}
       </div>
     </div>
-  );
+  ), document.body);
 }
 
 /* ---------------- Form controls ---------------- */

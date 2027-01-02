@@ -12,6 +12,8 @@
 > v0.2.1 新增：**应用内浏览器登录自动获取**——桌面端点「打开登录窗口」在独立会话中登录后自动保存 Cookie 并拉取余额 / 套餐（千问、百度千帆、小米 MiMo、TokenRhythm），Android 端使用原生 WebView 登录；千问 Token Plan 详情页完整展示套餐状态、生效 / 到期时间、剩余天数、自动续费、额度剩余与重置、5 小时 / 月额度配置、加油包、近 7 天 Token 用量（输入 / 输出 / 图片 / 缓存）与支持模型；额度进度统一为带渐变的条形进度条；下拉菜单改用 Portal 避免被卡片遮挡。
 >
 > v0.3 新增：**桌面浮窗升级**——开机自启动只打开浮窗（若已开启）、记忆主屏 / 副屏位置并支持一键还原、新增「悬浮窗 / 任务栏右侧展开框」两种显示方式、浮窗主题 / 强调色 / 圆角 / 字号 / 内容模块可调；**主界面重构**——余额与 Token Plan 并排置顶（侧栏同步），花费节奏接入 DeepSeek / 千问官网按天用量，额度哨兵自适应布局；**AI 平台状态集合栏**与异常提醒、GitHub 更新检测；DeepSeek 卡片展示峰谷时段，账户卡片默认展示 Token Plan 全部字段；**卡片背景自定义**（纯色 / 普通渐变 / 动态渐变 / 流沙渐变 / 图片，可全局或按服务商覆盖）；**插件系统**（卡片背景、状态源、自定义服务商）与[插件开发文档](docs/PLUGINS.md)；Android 主屏幕小组件；Windows 通知统一显示「余量 TokenLens」。
+>
+> v0.4 新增：**全站视觉整理**——统一标题、正文与辅助文字层级，弱化货币符号与次要标签，收紧卡片间距与留白，减少彩色噪点并用单色线性图标替代表情符号，界面文案改为陈述式；**花费节奏重写**——全部平台按消费金额 / Tokens 用量排行，单平台可按消费金额、Tokens、请求次数切换趋势图，缺少对应明细时回退到额度窗口进度，不再出现空白图表，本机累积的官网每日用量会随同步保留；**手机端手势**——页面左右滑动带 Y 轴翻转切换，底部弹层可下拉关闭且后景页面随下拽缩放压暗，屏幕边缘右滑返回上一页并带 0.3 倍速视差；修复 Android 返回键按历史逐级回退。
 
 > 暖米白 + 墨黑 + 荧光绿，支持浅色 / 深色 / 跟随系统。
 
@@ -39,18 +41,18 @@ pnpm dev:desktop       # 桌面端：自动启动 Vite + Electron 主进程 + �
 pnpm build             # core → app(web) → desktop(dist)
 pnpm desktop:start     # 直接运行打包后的桌面端
 pnpm desktop:pack      # 生成 Windows 安装包与便携版，输出在 apps/desktop/release
-# → TokenLens-Setup-0.3.0-x64.exe（安装版） / TokenLens-Portable-0.3.0-x64.exe（便携版）
+# → TokenLens-Setup-0.4.0-x64.exe（安装版） / TokenLens-Portable-0.4.0-x64.exe（便携版）
 ```
 
 构建后的网页在 `apps/app/dist`，桌面端在 `apps/desktop/dist`。
 
-### 已构建好的安装包（v0.3.0）
+### 已构建好的安装包（v0.4.0）
 
 统一放在仓库根目录 `release/`：
 
-- `release/TokenLens-Setup-0.3.0-x64.exe` — Windows 安装版（NSIS，x64）
-- `release/TokenLens-Portable-0.3.0-x64.exe` — Windows 便携版（x64）
-- `release/TokenLens-0.3.0-android.apk` — Android 已签名 Release 安装包（minSdk 23 / Android 6.0+）
+- `release/TokenLens-Setup-0.4.0-x64.exe` — Windows 安装版（NSIS，x64）
+- `release/TokenLens-Portable-0.4.0-x64.exe` — Windows 便携版（x64）
+- `release/TokenLens-0.4.0-android.apk` — Android 已签名 Release 安装包（minSdk 23 / Android 6.0+）
 
 Windows 安装包未做代码签名，首次运行可能被 SmartScreen 提示「更多信息 → 仍要运行」。
 

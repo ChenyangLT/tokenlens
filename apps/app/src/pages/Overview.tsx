@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import type { ConnectionRecord, ConnectionView } from "@tokenlens/core";
 import {
   buildInsights, buildSeries, computeOverview, countdown, currentMonthSpendByDay, displayAmountCny, formatMoney, formatNumber, formatPct,
-  getProvider, greeting, monthlySubscriptionCny, providerBreakdown, relativeTime, resolvePlan, shortDate, subscriptionList, toCny, toDisplay, worstQuota, allQuotas, formatDate, estimateRunwayText,
+  getProvider, monthlySubscriptionCny, providerBreakdown, relativeTime, resolvePlan, shortDate, subscriptionList, toCny, toDisplay, worstQuota, allQuotas, formatDate, estimateRunwayText,
   peakStatuses, peakDescription, formatCountdown, formatCountdownCompact, resolveTimeZone, TIBO_X_URL, effectiveSnapshot,
 } from "@tokenlens/core";
 import {
@@ -12,7 +12,7 @@ import {
 import { useApp } from "../store";
 import { openExternal } from "../backend";
 import { Bar, CountUp, EmptyState, PageHead, ProviderMark, Ring, SectionHead, Segmented, Tag, TrendChart, useNow } from "../components/ui";
-import { TokenUsageChart } from "../components/TokenUsageChart";
+import { SpendRhythm } from "../components/SpendRhythm";
 
 export function useOverviewData() {
   const { data } = useApp();
@@ -59,8 +59,6 @@ export default function Overview() {
   const ctx = useApp();
   const { data, refresh, refreshing, openAdd, setTab, openDetail } = ctx;
   const { connections, settings, overview, breakdown, series, insights, subs } = useOverviewData();
-  const [chartDays, setChartDays] = useState<7 | 14 | 30>(14);
-  const [spendProvider, setSpendProvider] = useState<string>("all");
   const now = useNow(1000);
   const [radarBusy, setRadarBusy] = useState(false);
   const { refreshRadar } = ctx;
@@ -90,45 +88,6 @@ export default function Overview() {
   const moneyFmt = (n: number) => formatMoney(n, currency, { hide });
   const cnyFmt = (n: number) => formatMoney(n, "CNY", { hide });
 
-  const spendPlatforms = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const c of connections) {
-      if (!c.enabled || seen.has(c.providerId)) continue;
-      seen.set(c.providerId, c.providerId === "qwen" ? "Qwen" : getProvider(c.providerId).name);
-    }
-    return [...seen.entries()].map(([id, name]) => ({ id, name }));
-  }, [connections]);
-  const activeSpendProvider = spendProvider !== "all" && spendPlatforms.some((p) => p.id === spendProvider) ? spendProvider : "all";
-  const activeSpendName = spendPlatforms.find((p) => p.id === activeSpendProvider)?.name ?? "全部平台";
-  const spendSeries = useMemo(() => {
-    const slice = series.slice(-chartDays);
-    return slice.map((p) => ({
-      label: shortDate(p.date),
-      value: activeSpendProvider === "all" ? p.spendCny : (p.byProvider[activeSpendProvider] ?? 0),
-    }));
-  }, [series, chartDays, activeSpendProvider]);
-  const periodSpend = spendSeries.reduce((a, b) => a + b.value, 0);
-  const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const spendMonthToDate = activeSpendProvider === "all"
-    ? overview.monthSpendAllCny
-    : series.filter((p) => p.date.startsWith(monthKey)).reduce((a, p) => a + (p.byProvider[activeSpendProvider] ?? 0), 0);
-  const periodTokens = activeSpendProvider === "all"
-    ? series.slice(-chartDays).reduce((a, p) => a + (p.tokens ?? 0), 0)
-    : series.slice(-chartDays).reduce((a, p) => a + (p.tokenByProvider?.[activeSpendProvider] ?? 0), 0);
-  const spendConnections = activeSpendProvider === "all" ? [] : connections.filter((c) => c.enabled && c.providerId === activeSpendProvider);
-  const spendConn = spendConnections.find((c) => effectiveSnapshot(c)?.tokenPlan) ?? spendConnections[0];
-  const spendSnap = spendConn ? effectiveSnapshot(spendConn) : undefined;
-  const spendTp = spendSnap?.tokenPlan;
-  const spendTpPct = spendTp ? (spendTp.remainingPct ?? (spendTp.usedPct !== undefined ? 100 - spendTp.usedPct : undefined)) : undefined;
-  // Token Plan 平台（如千问）的花费接口只返回 Tokens 用量：选中平台且没有金额消耗时，改展示与详情页一致的 Tokens 柱状图
-  const spendTokenDays = spendTp?.dailyUsage ?? [];
-  const tokenChartMode = activeSpendProvider !== "all" && periodSpend === 0 && spendTokenDays.length > 0;
-  const tokenChartTotal = spendTokenDays.reduce((a, d) => a + (d.total ?? 0), 0);
-  const tokenChartMax = spendTokenDays.reduce((a, d) => Math.max(a, d.total ?? 0), 0);
-  const tokenChartAvg = spendTokenDays.length ? tokenChartTotal / spendTokenDays.length : 0;
-  const spendDesc = tokenChartMode
-    ? `${activeSpendName} · 近 ${spendTokenDays.length} 天共 ${formatNumber(tokenChartTotal)} Tokens · 日均 ${formatNumber(tokenChartAvg)}`
-    : `${activeSpendProvider === "all" ? "" : activeSpendName + " · "}近 ${chartDays} 天共 ${cnyFmt(periodSpend)} · 日均 ${cnyFmt(periodSpend / chartDays)}`;
   const todaySeries = series[series.length - 1];
   const yesterdaySeries = series[series.length - 2];
   const todayDelta = todaySeries && yesterdaySeries && yesterdaySeries.spendCny > 0
@@ -142,13 +101,12 @@ export default function Overview() {
   const topProviders = breakdown.filter((b) => b.balanceCny > 0).slice(0, 5);
   const topTotal = topProviders.reduce((a, b) => a + b.balanceCny, 0);
 
-  const hourly = greeting(now);
   return (
     <div className="page overview-page">
       <PageHead
         eyebrow={`${new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })} · ${overview.monthLabel}`}
-        title={`${hourly}，你的 AI 额度还好吗？`}
-        desc={connections.length ? `已为你汇总 ${overview.activeCount} 个启用中的账户${data?.demo ? " · 当前是演示数据" : ""}` : "连接账号后，余额和额度会自动出现在这里"}
+        title="AI 余额与套餐总览"
+        desc={connections.length ? `已启用 ${overview.activeCount} 个账户${data?.demo ? " · 演示数据" : ""}` : "连接账户后，余额和额度会显示在这里"}
         actions={
           <>
             <button className="btn btn-ghost" onClick={() => void refresh()} disabled={refreshing}>
@@ -188,7 +146,7 @@ export default function Overview() {
               </Ring>
               <div className="hero-health-text">
                 <span className={`health-pill health-${overview.health.label}`}>{overview.health.label}</span>
-                <p>{overview.health.score >= 80 ? "余额充足，额度宽松，保持得很好。" : overview.health.score >= 60 ? "整体稳健，个别额度可以留意。" : overview.health.score >= 38 ? "有账户额度开始吃紧，建议看看提醒。" : "余额或额度偏紧，尽快处理下面的提醒。"}</p>
+                <p>{overview.health.score >= 80 ? "余额与额度均高于预警线。" : overview.health.score >= 60 ? "部分额度接近预警线。" : overview.health.score >= 38 ? "有账户额度偏低，请查看下方提醒。" : "余额或额度已低于预警线。"}</p>
               </div>
             </div>
             <div className="hero-quick">
@@ -205,15 +163,15 @@ export default function Overview() {
       <section className="block enter token-plan-block">
         <SectionHead
           title="套餐与额度"
-          desc="所有已启用账户的 Token Plan、订阅套餐、额度窗口与账户余额都汇总在这里"
+          desc="已启用账户的 Token Plan、订阅套餐、额度窗口与账户余额"
           action={<button className="link-btn" onClick={() => setTab("accounts")}>全部账户 <ChevronRight size={14} /></button>}
         />
         {planCards.length === 0 ? (
           <div className="card soft-empty">
             <div className="soft-empty-icon"><Zap size={22} /></div>
             <div>
-              <strong>还没有已连接的账户</strong>
-              <p>接入千问、火山方舟、ChatGPT 等账户后，套餐余额、额度窗口与到期时间会固定显示在首页最上方。</p>
+              <strong>暂无已连接账户</strong>
+              <p>连接千问、火山方舟、ChatGPT 等账户后，套餐余额、额度窗口与到期时间会显示在此处。</p>
             </div>
             <button className="btn btn-ghost btn-sm" onClick={() => openAdd()}>添加账号</button>
           </div>
@@ -371,7 +329,7 @@ export default function Overview() {
 
       {insights.length > 0 && (
         <section className="block enter">
-          <SectionHead title="需要你看一眼" desc="自动分析你的余额、额度和花费，按紧急程度排序" />
+          <SectionHead title="待处理提醒" desc="按余额、额度和花费的紧急程度排序" />
           <div className="insight-strip">
             {insights.slice(0, 6).map((ins, i) => (
               <div key={ins.id} className={`insight-card insight-${ins.tone}`} style={{ animationDelay: `${i * 60}ms` }}>
@@ -509,70 +467,7 @@ export default function Overview() {
       )}
 
       <div className="overview-cols">
-        <section className="card chart-card enter">
-          <SectionHead
-            title="花费节奏"
-            desc={spendDesc}
-            action={
-              <div className="chart-head-actions">
-                <div className="select-wrap">
-                  <select value={activeSpendProvider} onChange={(e) => setSpendProvider(e.target.value)} aria-label="选择花费平台">
-                    <option value="all">全部平台</option>
-                    {spendPlatforms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                </div>
-                {!tokenChartMode && <Segmented size="sm" value={String(chartDays)} onChange={(v) => setChartDays(Number(v) as 7 | 14 | 30)} options={[{ value: "7", label: "7 天" }, { value: "14", label: "14 天" }, { value: "30", label: "30 天" }]} />}
-              </div>
-            }
-          />
-          {activeSpendProvider !== "all" && (
-            <div className="spend-provider-panel">
-              <div className="spend-kv">
-                <span>账户余额</span>
-                <strong>{spendSnap?.balance ? formatMoney(spendSnap.balance.amount, spendSnap.balance.currency, { hide: settings.hideAmounts }) : "—"}</strong>
-              </div>
-              <div className="spend-kv">
-                <span>Token Plan</span>
-                {spendTp ? (
-                  <strong>{spendTpPct !== undefined ? `剩余 ${spendTpPct.toFixed(1)}%` : spendTp.edition ?? "已订阅"}{spendTp.remainingCredits !== undefined ? ` · ${settings.hideAmounts ? "••••" : formatNumber(spendTp.remainingCredits)}` : ""}</strong>
-                ) : (
-                  <strong className="is-muted">无</strong>
-                )}
-              </div>
-              <div className="spend-kv">
-                <span>近 {tokenChartMode ? spendTokenDays.length : chartDays} 天 Tokens</span>
-                <strong>{settings.hideAmounts ? "••••" : formatNumber(tokenChartMode ? tokenChartTotal : periodTokens)}</strong>
-              </div>
-              {spendTp?.endAt && (
-                <div className="spend-kv">
-                  <span>Token Plan 到期</span>
-                  <strong>{formatDate(spendTp.endAt)}</strong>
-                </div>
-              )}
-            </div>
-          )}
-          {tokenChartMode ? (
-            <>
-              <div className="spend-token-chart">
-                <TokenUsageChart daily={spendTokenDays} />
-              </div>
-              <div className="chart-foot">
-                <div><span>近 {spendTokenDays.length} 天总计</span><strong>{formatNumber(tokenChartTotal)}</strong></div>
-                <div><span>日均 Tokens</span><strong>{formatNumber(tokenChartAvg)}</strong></div>
-                <div><span>单日最高</span><strong>{formatNumber(tokenChartMax)}</strong></div>
-              </div>
-            </>
-          ) : (
-            <>
-              <TrendChart series={spendSeries} height={220} format={(n) => formatMoney(n, "CNY", { hide: settings.hideAmounts })} />
-              <div className="chart-foot">
-                <div><span>近 {chartDays} 天总计</span><strong>{cnyFmt(periodSpend)}</strong></div>
-                <div><span>本月至今</span><strong>{cnyFmt(spendMonthToDate)}</strong></div>
-                <div><span>预计月末</span><strong>{cnyFmt((() => { const days = new Date().getDate(); return days > 0 ? (spendMonthToDate / days) * new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() : 0; })())}</strong></div>
-              </div>
-            </>
-          )}
-        </section>
+        <SpendRhythm connections={connections} series={series} settings={settings} />
 
         <section className="card enter">
           <SectionHead title="余额分布" desc={topTotal > 0 ? `${topProviders.length} 家服务商 · 合计 ${cnyFmt(topTotal)}` : "连接按量付费账户后显示"} />
@@ -606,13 +501,13 @@ export default function Overview() {
       </div>
 
       <section className="block enter">
-        <SectionHead title="额度哨兵" desc="编程套餐、Coding Plan 的剩余额度一览" action={<button className="link-btn" onClick={() => setTab("quotas")}>全部额度 <ChevronRight size={14} /></button>} />
+        <SectionHead title="套餐剩余额度" desc="编程套餐与 Coding Plan 的额度窗口" action={<button className="link-btn" onClick={() => setTab("quotas")}>全部额度 <ChevronRight size={14} /></button>} />
         {quotaProviders.length === 0 ? (
           <div className="card soft-empty">
             <div className="soft-empty-icon"><Gauge size={22} /></div>
             <div>
-              <strong>还没有套餐额度可以监控</strong>
-              <p>连接 Kimi Code、智谱 GLM、Claude Code、Codex 或 Copilot 后，这里会实时显示 5 小时 / 每周 / 每月窗口。</p>
+              <strong>暂无套餐额度</strong>
+              <p>连接 Kimi Code、智谱 GLM、Claude Code、Codex 或 Copilot 后，会显示 5 小时、每周与每月窗口。</p>
             </div>
             <button className="btn btn-ghost btn-sm" onClick={() => openAdd({ providerId: "kimi-code" })}>连接编程套餐</button>
           </div>

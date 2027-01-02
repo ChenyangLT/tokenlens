@@ -693,9 +693,14 @@ export interface DailyPoint {
   balanceCny: number;
   apiSpendCny: number;
   byProvider: Record<string, number>;
+  /** 不含订阅月费的按量消费（按服务商） */
+  apiByProvider?: Record<string, number>;
   /** v3: 官网每日 tokens 合计 */
   tokens?: number;
   tokenByProvider?: Record<string, number>;
+  /** 官网每日请求次数 */
+  requests?: number;
+  requestByProvider?: Record<string, number>;
   /** 当天是否包含官网官方消费数据 */
   official?: boolean;
 }

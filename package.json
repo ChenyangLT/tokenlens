@@ -1,7 +1,7 @@
 {
   "name": "tokenlens",
   "private": true,
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "余量 TokenLens — 一站管理 AI 余额、Token 套餐与订阅的手机应用和桌面小组件",
   "license": "MIT",
   "repository": {
@@ -11,7 +11,7 @@
   "homepage": "https://chenyanglt.github.io/tokenlens/",
   "packageManager": "pnpm@11.22.0",
   "scripts": {
-    "build": "pnpm -r --filter './packages/**' build && pnpm --filter @tokenlens/app build && pnpm --filter @tokenlens/desktop build",
+    "build": "pnpm --filter @tokenlens/core build && pnpm --filter @tokenlens/app build && pnpm --filter @tokenlens/desktop build",
     "build:core": "pnpm --filter @tokenlens/core build",
     "dev": "pnpm --filter @tokenlens/app dev",
     "dev:desktop": "pnpm --filter @tokenlens/desktop dev",

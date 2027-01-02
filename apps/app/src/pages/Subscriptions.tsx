@@ -44,7 +44,7 @@ export default function Subscriptions() {
       <PageHead
         eyebrow="订阅"
         title="订阅账单"
-        desc="把每月固定付费的 AI 会员放在一起，续费日一眼看清"
+        desc="已记录的 AI 订阅与续费日期"
         actions={
           <ActionMenu
             label="添加 / 管理"
@@ -113,7 +113,7 @@ export default function Subscriptions() {
               <div className="sm-icon"><TrendingUp size={19} /></div>
               <span>最贵的一笔</span>
               <strong>{subs[0] ? cny(subs[0].monthlyCny) : "—"}</strong>
-              <small>{subs[0] ? `${subs[0].name} · ${subs[0].planName}` : ""}</small>
+              <small>{subs[0] ? [subs[0].name, subs[0].planName].filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") : ""}</small>
             </div>
           </div>
 
@@ -134,7 +134,7 @@ export default function Subscriptions() {
                 { label: "续费日历", icon: <CalendarDays size={15} />, active: view === "timeline", onClick: () => setView("timeline") },
               ]}
             />
-            <span className="subs-view-hint">{view === "list" ? `${subs.length} 个订阅 · 点击卡片上的「管理」选择操作` : "未来 31 天续费安排"}</span>
+            <span className="subs-view-hint">{view === "list" ? `${subs.length} 个订阅 · 点击卡片查看与管理` : "未来 31 天续费安排"}</span>
           </div>
 
           {view === "list" ? (

@@ -4,10 +4,10 @@ import { useApp } from "../store";
 import { ProviderMark } from "./ui";
 
 const FEATURES = [
-  { icon: <Wallet size={19} />, title: "一处看全部余额", body: "DeepSeek、Kimi、OpenRouter、xAI 等 20+ 家 API 余额自动汇总，折算人民币一眼看清。" },
-  { icon: <Gauge size={19} />, title: "套餐额度不浪费", body: "Kimi Code、GLM Coding Plan、Claude Code、Codex、Copilot 的 5 小时 / 每周窗口实时监控。" },
-  { icon: <LineChart size={19} />, title: "花费趋势与预算", body: "每次同步自动记录历史，日花费、月支出、订阅账单和预算进度清清楚楚。" },
-  { icon: <LockKeyhole size={19} />, title: "密钥只在本机", body: "不注册、不上传、不经过服务器；桌面端还能自动发现本机已有的 Claude Code / Codex 登录。" },
+  { icon: <Wallet size={19} />, title: "API 余额汇总", body: "汇总 DeepSeek、Kimi、OpenRouter、xAI 等 20+ 家 API 余额，并按汇率折算人民币。" },
+  { icon: <Gauge size={19} />, title: "套餐额度监控", body: "跟踪 Kimi Code、GLM Coding Plan、Claude Code、Codex、Copilot 的 5 小时与每周窗口。" },
+  { icon: <LineChart size={19} />, title: "花费趋势与预算", body: "同步时记录每日花费，显示日花费、月支出、订阅账单与预算使用进度。" },
+  { icon: <LockKeyhole size={19} />, title: "密钥只在本机", body: "无账号体系，数据不上传；桌面端可读取本机已有的 Claude Code 与 Codex 登录。" },
 ];
 
 export default function Onboarding() {
@@ -37,9 +37,9 @@ export default function Onboarding() {
       <div className="ob-hero">
         <div className="ob-deco ob-deco-a" /><div className="ob-deco ob-deco-b" />
         <div className="ob-hero-text">
-          <span className="ob-eyebrow"><Sparkles size={14} /> 你的 AI 额度仪表盘</span>
-          <h1>所有 AI 的余额与额度，<br /><em>一眼看清。</em></h1>
-          <p>把散落在十几个控制台里的 API 余额、Coding Plan 额度和订阅账单，收拢到一个干净、安静、只属于你的地方。</p>
+          <span className="ob-eyebrow"><Sparkles size={14} /> 本地 AI 余额与额度面板</span>
+          <h1>AI 余额与套餐额度，<br /><em>集中显示。</em></h1>
+          <p>汇总 API 余额、Coding Plan 额度、Token Plan 与订阅账单，数据保存在本机。</p>
           <div className="ob-cta">
             <button className="btn btn-primary btn-lg" onClick={() => void finish(() => openAdd())} disabled={leaving}>
               <Plus size={18} /> 连接第一个账户

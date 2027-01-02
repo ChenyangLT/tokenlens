@@ -269,7 +269,7 @@ export default function SettingsPage() {
             <div className="setting-row">
               <div className="sr-label"><div className="sr-icon"><Info size={18} /></div><div><strong>当前版本</strong><span>{data?.update?.error ? `上次检查失败：${data.update.error}` : data?.update?.checkedAt ? `上次检查 ${relativeTime(data.update.checkedAt, new Date())}${data.update.latestVersion ? ` · 最新 v${data.update.latestVersion}` : ""}` : "尚未检查"}</span></div></div>
               <div className="set-inline">
-                <span className="set-pill">v{isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.3" : "0.3.3-pwa"}</span>
+                <span className="set-pill">v{isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.4.0" : "0.4.0-pwa"}</span>
                 {data?.update?.hasUpdate && <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>前往下载 <ExternalLink size={12} /></button>}
               </div>
             </div>
@@ -323,8 +323,8 @@ export default function SettingsPage() {
                 <Select value={s.widgetDisplayMode ?? "floating"} onChange={(v) => patch({ widgetDisplayMode: v as Settings["widgetDisplayMode"] })} options={[{ value: "floating", label: "桌面浮窗（可拖动）" }, { value: "taskbar", label: "任务栏紧贴右侧展开框" }]} />
               </div>
               <div className="setting-row">
-                <div className="sr-label"><div className="sr-icon"><RotateCcw size={18} /></div><div><strong>还原浮窗位置</strong><span>当前已记忆显示器与坐标；一键回到当前屏幕右上角</span></div></div>
-                <button className="btn btn-ghost btn-sm" onClick={() => window.tokenlensDesktop?.windowControls.resetWidgetPosition?.()}><RotateCcw size={14} /> 一键还原位置</button>
+                <div className="sr-label"><div className="sr-icon"><RotateCcw size={18} /></div><div><strong>还原浮窗位置</strong><span>已记忆显示器与坐标，可还原到当前屏幕右上角</span></div></div>
+                <button className="btn btn-ghost btn-sm" onClick={() => window.tokenlensDesktop?.windowControls.resetWidgetPosition?.()}><RotateCcw size={14} /> 还原到右上角</button>
               </div>
               <div className="setting-row">
                 <div className="sr-label"><div className="sr-icon"><Palette size={18} /></div><div><strong>浮窗主题</strong><span>决定浮窗的底色与文字对比度</span></div></div>
@@ -410,7 +410,7 @@ export default function SettingsPage() {
               <Toggle checked={s.mobileWidgetCards !== false} onChange={(v) => patch({ mobileWidgetCards: v })} label="手机卡片式小组件" />
             </div>
             {!canUseMobileWidget() && (
-              <p className="data-note"><Info size={13} /> 当前环境未检测到 Android 主屏幕小组件。安装余量 Android 版后，可在这里一键添加到桌面，或在桌面长按选择「小组件 → 余量」。</p>
+              <p className="data-note"><Info size={13} /> 当前环境未检测到 Android 主屏幕小组件。安装余量 Android 版后，可在这里添加到桌面，或在桌面长按选择「小组件 → 余量」。</p>
             )}
             {canUseMobileWidget() && (
               <p className="data-note"><Info size={13} /> 小组件会在每次刷新余额后自动更新；如果桌面没有立即变化，下拉刷新或重新打开应用一次即可。</p>
@@ -482,12 +482,12 @@ export default function SettingsPage() {
           </section>
 
           <section className="card settings-card enter">
-            <SectionHead title="关于余量" desc="TokenLens · 你的 AI 额度仪表盘" />
+            <SectionHead title="关于余量" desc="TokenLens · 本地 AI 余额与额度面板" />
             <div className="about-box">
               <div className="about-logo"><span className="live-dot" /></div>
               <div>
                 <strong>余量 TokenLens</strong>
-            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.3.3" : "0.3.3-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
+            <span>版本 {isDesktop() ? window.tokenlensDesktop?.versions?.app ?? "0.4.0" : "0.4.0-pwa"} · 支持 {PROVIDERS.length} 家服务商</span>
               </div>
               <Tag tone="green">桌面 + 手机</Tag>
             </div>

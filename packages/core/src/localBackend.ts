@@ -14,6 +14,7 @@ import type {
   LoadedPlugin,
   Settings,
   UpdateInfo,
+  UsageDayPoint,
 } from "./types";
 import { refreshConnection, startGitHubDeviceFlow, pollGitHubDeviceFlow } from "./providers/adapters";
 import type { CliRunner } from "./providers/adapters";
@@ -104,6 +105,30 @@ function recordHistory(data: AppData, record: ConnectionRecord, at: string): voi
   if (data.history.length > 4000) data.history.splice(0, data.history.length - 4000);
 }
 
+/** Merge the freshly fetched official daily points into what this connection already accumulated locally. */
+function mergeDailyUsage(prev: UsageDayPoint[] | undefined, next: UsageDayPoint[] | undefined, tokenPlanTotal: Map<string, number>): UsageDayPoint[] {
+  const byDate = new Map<string, UsageDayPoint>();
+  for (const p of prev ?? []) {
+    if (p?.date) byDate.set(p.date, { ...p });
+  }
+  for (const p of next ?? []) {
+    if (!p?.date) continue;
+    const cur = byDate.get(p.date) ?? { date: p.date };
+    if (p.cost !== undefined) cur.cost = p.cost;
+    if (p.currency !== undefined) cur.currency = p.currency;
+    if (p.tokens !== undefined) cur.tokens = p.tokens;
+    if (p.requests !== undefined) cur.requests = p.requests;
+    byDate.set(p.date, cur);
+  }
+  for (const [date, total] of tokenPlanTotal) {
+    if (!date) continue;
+    const cur = byDate.get(date) ?? { date };
+    cur.tokens = total;
+    byDate.set(date, cur);
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-186);
+}
+
 export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
   const storage = opts.storage ?? (typeof localStorage !== "undefined" ? localStorage : memoryStorage());
   const fetchImpl = opts.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
@@ -166,7 +191,13 @@ export function createLocalBackend(opts: LocalBackendOptions = {}): Backend {
         const snapshot = pluginProvider?.refresh
           ? await pluginProvider.refresh({ secret: record.secret, meta: record.meta ?? {}, fetchImpl, now: now(), connection: record })
           : await refreshConnection(record, { fetchImpl, now: now(), execCli: opts.execCli });
-        record.snapshot = snapshot;
+        const tpDaily = new Map<string, number>();
+        for (const p of snapshot.tokenPlan?.dailyUsage ?? []) {
+          if (p?.date && p.total !== undefined) tpDaily.set(p.date, p.total);
+        }
+        const previousDaily = record.snapshot?.dailyUsage;
+        const mergedDaily = mergeDailyUsage(previousDaily, snapshot.dailyUsage, tpDaily);
+        record.snapshot = mergedDaily.length ? { ...snapshot, dailyUsage: mergedDaily } : snapshot;
         record.lastSyncAt = at;
         delete record.lastError;
         recordHistory(data, record, at);

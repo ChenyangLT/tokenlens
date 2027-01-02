@@ -3,16 +3,16 @@ import { ArrowUpRight, Github, Menu, Moon, Sun, X, Download } from "lucide-react
 
 export const REPO_URL = "https://github.com/ChenyangLT/tokenlens";
 export const RELEASES_URL = REPO_URL + "/releases";
-export const RELEASE_URL = REPO_URL + "/releases/tag/v0.3.0";
+export const RELEASE_URL = REPO_URL + "/releases/tag/v0.4.0";
 export const EXAMPLES_URL = REPO_URL + "/tree/main/examples/plugins";
 export const DOCS_GITHUB_URL = REPO_URL + "/blob/main/docs/PLUGINS.md";
 export const ISSUES_URL = REPO_URL + "/issues";
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 export const DOWNLOAD = {
-  setup: RELEASES_URL + "/download/v0.3.0/TokenLens-Setup-0.3.0-x64.exe",
-  portable: RELEASES_URL + "/download/v0.3.0/TokenLens-Portable-0.3.0-x64.exe",
-  android: RELEASES_URL + "/download/v0.3.0/TokenLens-0.3.0-android.apk",
+  setup: RELEASES_URL + "/download/v0.4.0/TokenLens-Setup-0.4.0-x64.exe",
+  portable: RELEASES_URL + "/download/v0.4.0/TokenLens-Portable-0.4.0-x64.exe",
+  android: RELEASES_URL + "/download/v0.4.0/TokenLens-0.4.0-android.apk",
 };
 
 export const baseUrl = () => import.meta.env.BASE_URL || "/";

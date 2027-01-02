@@ -59,7 +59,7 @@ export default function Quotas() {
     <div className="page quotas-page">
       <PageHead
         eyebrow="额度"
-        title="套餐额度哨兵"
+        title="套餐剩余额度"
         desc="5 小时、5 天、每周、每月与加量包窗口实时汇总，快用完时会提前提醒你"
         actions={<button className="btn btn-ghost" onClick={() => void refresh()} disabled={refreshingIds.size > 0}><RefreshCw size={16} className={refreshingIds.size > 0 ? "spin" : ""} /> 刷新额度</button>}
       />

@@ -372,7 +372,7 @@ export default function AddConnection() {
           {canDiscover && (
             <button className="discover-banner" onClick={() => void runDiscover()}>
               <div className="db-icon"><ScanSearch size={22} /></div>
-              <div><strong>一键扫描本机已登录的 AI 工具</strong><span>自动读取 Claude Code、Codex、环境变量里的 API Key 与千问 / 百炼 CLI，不用手动复制 Token</span></div>
+              <div><strong>扫描本机已登录的 AI 工具</strong><span>读取 Claude Code、Codex、环境变量中的 API Key 与千问 / 百炼 CLI 登录状态</span></div>
               <ArrowRight size={18} />
             </button>
           )}

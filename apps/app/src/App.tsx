@@ -29,6 +29,20 @@ const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = 
   { id: "subs", label: "订阅账单", short: "订阅", icon: <CreditCard size={19} /> },
 ];
 
+function PageBody({ tab }: { tab: Tab }) {
+  return (
+    <>
+      {tab === "overview" && <Overview />}
+      {tab === "accounts" && <Accounts />}
+      {tab === "quotas" && <Quotas />}
+      {tab === "trends" && <Trends />}
+      {tab === "subs" && <Subscriptions />}
+      {tab === "settings" && <SettingsPage />}
+      {(tab === "overview" || tab === "accounts" || tab === "quotas") && <StatusStrip />}
+    </>
+  );
+}
+
 function Brand({ onClick, compact }: { onClick?: () => void; compact?: boolean }) {
   return (
     <button className={`brand ${compact ? "brand-compact" : ""}`} onClick={onClick} aria-label="余量 TokenLens">
@@ -79,9 +93,112 @@ export default function App() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
-  const appVersion = bridge?.versions?.app ?? "0.3.3";
+  const appVersion = bridge?.versions?.app ?? "0.4.0";
   const themeAnim = useRef<{ timers: number[]; overlay: HTMLElement | null; apply: () => void } | null>(null);
   const pointerRef = useRef({ x: 96, y: 72 });
+
+  // Mobile page transitions: horizontal swipe flips the next page in around Y,
+  // and an edge swipe pops the previous tab with a 0.3x parallax reveal.
+  const tabHistoryRef = useRef<Tab[]>([]);
+  const prevTabRef = useRef<Tab>(tab);
+  const suppressHistoryRef = useRef(false);
+  useEffect(() => {
+    if (prevTabRef.current !== tab) {
+      if (!suppressHistoryRef.current) {
+        const h = tabHistoryRef.current;
+        if (h[h.length - 1] !== prevTabRef.current) h.push(prevTabRef.current);
+        if (h.length > 24) h.shift();
+      }
+      suppressHistoryRef.current = false;
+      prevTabRef.current = tab;
+    }
+  }, [tab]);
+  const [swipeDx, setSwipeDx] = useState(0);
+  const [backDrag, setBackDrag] = useState<{ dx: number; prev: Tab } | null>(null);
+  const [enterDir, setEnterDir] = useState<"left" | "right" | "">("");
+  const [pageKey, setPageKey] = useState(0);
+  const swipeRef = useRef(0);
+  swipeRef.current = swipeDx;
+  const gestureRef = useRef<{ id: number; x: number; y: number; mode: "decide" | "swipe" | "back" | "none" } | null>(null);
+  useEffect(() => {
+    if (!enterDir) return;
+    const timer = window.setTimeout(() => setEnterDir(""), 380);
+    return () => window.clearTimeout(timer);
+  }, [enterDir, pageKey]);
+  const findTouch = (list: React.TouchList, id: number) => {
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
+    return null;
+  };
+  const onStageTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) { gestureRef.current = null; return; }
+    const target = e.target as HTMLElement;
+    if (target.closest(".sheet-layer,.modal-layer,.status-manage,.sheet-body")) return;
+    const touch = e.touches[0];
+    const history = tabHistoryRef.current;
+    const edgeBack = touch.clientX <= 30 && history.length > 0 && history[history.length - 1] !== tab;
+    gestureRef.current = { id: touch.identifier, x: touch.clientX, y: touch.clientY, mode: edgeBack ? "back" : "decide" };
+  };
+  const onStageTouchMove = (e: React.TouchEvent) => {
+    const g = gestureRef.current;
+    if (!g) return;
+    const touch = findTouch(e.touches, g.id);
+    if (!touch) return;
+    const dx = touch.clientX - g.x;
+    const dy = touch.clientY - g.y;
+    if (g.mode === "decide") {
+      if (Math.abs(dx) < 9 && Math.abs(dy) < 9) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.1) { g.mode = "none"; return; }
+      if (Math.abs(dx) > 8) g.mode = "swipe";
+    }
+    if (g.mode === "back") {
+      const history = tabHistoryRef.current;
+      const prev = history[history.length - 1];
+      if (!prev) return;
+      setBackDrag({ dx: Math.max(0, Math.min(dx, window.innerWidth)), prev });
+    } else if (g.mode === "swipe") {
+      const index = NAV.findIndex((n) => n.id === tab);
+      const canNext = dx < 0 && index >= 0 && index < NAV.length - 1;
+      const canPrev = dx > 0 && index > 0;
+      const max = window.innerWidth * 0.82;
+      const value = canNext || canPrev ? Math.max(-max, Math.min(max, dx)) : dx * 0.22;
+      setSwipeDx(value);
+    }
+  };
+  const finishStageGesture = () => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    if (!g) return;
+    if (g.mode === "back") {
+      const drag = backDrag;
+      if (drag && drag.dx > 76) {
+        setBackDrag({ dx: window.innerWidth, prev: drag.prev });
+        window.setTimeout(() => {
+          const history = tabHistoryRef.current;
+          if (history[history.length - 1] === drag.prev) history.pop();
+          suppressHistoryRef.current = true;
+          setTab(drag.prev);
+          setBackDrag(null);
+          setPageKey((k) => k + 1);
+        }, 190);
+      } else {
+        setBackDrag(null);
+      }
+      return;
+    }
+    if (g.mode === "swipe") {
+      const dx = swipeRef.current;
+      const index = NAV.findIndex((n) => n.id === tab);
+      const target = dx < 0 ? NAV[index + 1] : dx > 0 ? NAV[index - 1] : undefined;
+      if (target && Math.abs(dx) > 68) {
+        setSwipeDx(0);
+        setEnterDir(dx < 0 ? "left" : "right");
+        setTab(target.id);
+        setPageKey((k) => k + 1);
+      } else {
+        setSwipeDx(0);
+      }
+    }
+  };
 
   useEffect(() => {
     const onPointer = (e: PointerEvent) => { pointerRef.current = { x: e.clientX, y: e.clientY }; };
@@ -222,7 +339,10 @@ export default function App() {
         return "handled";
       }
       if (tab !== "overview") {
-        setTab("overview");
+        const history = tabHistoryRef.current;
+        const prev = history.pop() ?? "overview";
+        suppressHistoryRef.current = true;
+        setTab(prev);
         return "handled";
       }
       const now = Date.now();
@@ -321,7 +441,7 @@ export default function App() {
         <div className="boot-mark"><span /></div>
         <div className="boot-name">余量 <small>TokenLens</small></div>
         <div className="boot-bar"><span /></div>
-        <p>正在打开你的本地保险箱…</p>
+        <p>正在读取本地数据…</p>
       </div>
     );
   }
@@ -479,17 +599,42 @@ export default function App() {
               <button className="btn btn-primary btn-sm" onClick={() => openExternal(data.update?.releaseUrl || "https://github.com/ChenyangLT/tokenlens/releases")}>查看更新</button>
             </div>
           )}
-          {tab === "overview" && <Overview />}
-          {tab === "accounts" && <Accounts />}
-          {tab === "quotas" && <Quotas />}
-          {tab === "trends" && <Trends />}
-          {tab === "subs" && <Subscriptions />}
-          {tab === "settings" && <SettingsPage />}
-          {(tab === "overview" || tab === "accounts" || tab === "quotas") && <StatusStrip />}
-          <footer className="page-foot">
-          <span>余量 TokenLens · v{appVersion} · 本机存储，无云端账户</span>
-            <span className="page-foot-dots"><i /><i /><i /></span>
-          </footer>
+          <div
+            className={`page-stage ${backDrag ? "is-back-swiping" : ""} ${swipeDx !== 0 ? "is-swiping" : ""}`}
+            onTouchStart={onStageTouchStart}
+            onTouchMove={onStageTouchMove}
+            onTouchEnd={finishStageGesture}
+            onTouchCancel={finishStageGesture}
+          >
+            {backDrag && (
+              <div
+                className="page-stage-under"
+                style={{
+                  transform: `translateX(${(backDrag.dx / window.innerWidth) * 0.3 * window.innerWidth - 0.3 * window.innerWidth}px) scale(${0.94 + 0.06 * Math.min(1, backDrag.dx / window.innerWidth)})`,
+                }}
+              >
+                <div className="page-stage-under-inner">
+                  <PageBody tab={backDrag.prev} />
+                </div>
+                <div className="page-stage-shade" style={{ opacity: 0.42 * (1 - Math.min(1, backDrag.dx / (window.innerWidth * 0.85))) }} />
+              </div>
+            )}
+            <div
+              key={pageKey}
+              className={`page-stage-current ${enterDir ? `page-flip-${enterDir}` : ""}`}
+              style={backDrag
+                ? { transform: `translateX(${backDrag.dx}px)`, transition: "none" }
+                : swipeDx !== 0
+                  ? { transform: `perspective(1200px) translateX(${swipeDx}px) rotateY(${Math.max(-16, Math.min(16, swipeDx / 18))}deg) scale(0.985)`, transition: "none" }
+                  : undefined}
+            >
+              <PageBody tab={tab} />
+              <footer className="page-foot">
+              <span>余量 TokenLens · v{appVersion} · 本机存储，无云端账户</span>
+                <span className="page-foot-dots"><i /><i /><i /></span>
+              </footer>
+            </div>
+          </div>
         </main>
 
         <nav className="bottom-nav" aria-label="底部导航">
